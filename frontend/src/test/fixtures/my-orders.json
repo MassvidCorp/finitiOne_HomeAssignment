@@ -1,0 +1,36 @@
+{
+  "orders": [
+    {
+      "id": "01M8FXGEQ8EXA42K9E6MQZGG20",
+      "created_at": "2026-11-28T01:49:54+00:00",
+      "subtotal_agorot": 47240,
+      "discount_agorot": 5334,
+      "total_agorot": 41906,
+      "savings_agorot": 2500,
+      "vendor_count": 3,
+      "pending_count": 0,
+      "failed_count": 0,
+      "items": [
+        {
+          "product_name": "Wireless Mouse",
+          "quantity": 1
+        },
+        {
+          "product_name": "USB-C Cable",
+          "quantity": 5
+        },
+        {
+          "product_name": "Clean Code",
+          "quantity": 2
+        }
+      ]
+    }
+  ],
+  "next_cursor": null,
+  "summary": {
+    "orders_count": 1,
+    "spent_agorot": 41906,
+    "discount_agorot": 5334,
+    "savings_agorot": 2500
+  }
+}

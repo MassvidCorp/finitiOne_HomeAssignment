@@ -1,0 +1,115 @@
+name: marketplace
+
+x-php: &php
+  build:
+    context: docker/php
+    args:
+      UID: ${UID:-1000}
+      GID: ${GID:-1000}
+  image: marketplace-php:8.3
+  volumes:
+    - ./backend:/var/www
+  environment:
+    DB_CONNECTION: sqlsrv
+    DB_HOST: sqlserver
+    DB_PORT: 1433
+    DB_DATABASE: marketplace
+    DB_USERNAME: sa
+    DB_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
+    DB_ENCRYPT: "yes"
+    DB_TRUST_SERVER_CERTIFICATE: "true"
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    API_KEYS: ${API_KEY:?set API_KEY in .env}
+  depends_on:
+    db-init:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64 # the only image Microsoft ships; Apple Silicon runs it under emulation
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q 'SELECT 1' > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # One-shot: creates both databases. SQL Server has no "create database from env" option.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64 # the only image Microsoft ships; Apple Silicon runs it under emulation
+    environment:
+      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
+    volumes:
+      - ./docker/sqlserver/init.sql:/init/init.sql:ro
+    entrypoint: ["/bin/bash", "-c", "/opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -i /init/init.sql"]
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    <<: *php
+    # Warm the catalog cache before serving, so the first quote never falls through to SQL Server.
+    # A fresh volume has no schema yet: then it says so and php-fpm starts anyway (run `make fresh`).
+    command: ["sh", "-c", "php artisan catalog:warm --no-interaction || echo 'catalog:warm skipped: run make fresh'; exec php-fpm"]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  queue:
+    <<: *php
+    command: ["php", "artisan", "queue:work", "redis", "--sleep=1", "--tries=3"]
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./backend:/var/www:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  frontend:
+    image: node:24-alpine
+    working_dir: /app
+    user: node
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+    environment:
+      API_PROXY_TARGET: http://nginx
+      VITE_API_URL: /api
+      VITE_API_KEY: ${API_KEY:?set API_KEY in .env}
+    depends_on:
+      - nginx
+
+volumes:
+  mssql-data:

@@ -1,0 +1,210 @@
+{
+  "currency": "ILS",
+  "customer": {
+    "id": 1,
+    "name": "Dana Levi",
+    "loyalty_tier": "gold"
+  },
+  "lines": [
+    {
+      "product_id": 1,
+      "product_name": "Wireless Mouse",
+      "category_id": 1,
+      "quantity": 1,
+      "vendor": {
+        "id": 2,
+        "name": "MegaStore"
+      },
+      "vendor_product_id": 2,
+      "unit_price_agorot": 8490,
+      "subtotal_agorot": 8490,
+      "discounts": [
+        {
+          "rule_key": "loyalty",
+          "label": "Gold member -5%",
+          "basis_points": 500,
+          "amount_agorot": 425
+        }
+      ],
+      "discount_agorot": 425,
+      "total_agorot": 8065,
+      "savings_agorot": 500,
+      "alternatives": [
+        {
+          "vendor": {
+            "id": 1,
+            "name": "TechZone"
+          },
+          "unit_price_agorot": 8990,
+          "extra_cost_agorot": 500
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 9290,
+          "extra_cost_agorot": 800
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 9990,
+          "extra_cost_agorot": 1500
+        }
+      ]
+    },
+    {
+      "product_id": 2,
+      "product_name": "USB-C Cable",
+      "category_id": 1,
+      "quantity": 5,
+      "vendor": {
+        "id": 1,
+        "name": "TechZone"
+      },
+      "vendor_product_id": 3,
+      "unit_price_agorot": 2990,
+      "subtotal_agorot": 14950,
+      "discounts": [
+        {
+          "rule_key": "quantity_threshold",
+          "label": "Buy 5+ -5%",
+          "basis_points": 500,
+          "amount_agorot": 748
+        },
+        {
+          "rule_key": "loyalty",
+          "label": "Gold member -5%",
+          "basis_points": 500,
+          "amount_agorot": 710
+        }
+      ],
+      "discount_agorot": 1458,
+      "total_agorot": 13492,
+      "savings_agorot": 0,
+      "alternatives": [
+        {
+          "vendor": {
+            "id": 2,
+            "name": "MegaStore"
+          },
+          "unit_price_agorot": 2990,
+          "extra_cost_agorot": 0
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 3290,
+          "extra_cost_agorot": 1500
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 3490,
+          "extra_cost_agorot": 2500
+        }
+      ]
+    },
+    {
+      "product_id": 3,
+      "product_name": "Clean Code",
+      "category_id": 2,
+      "quantity": 2,
+      "vendor": {
+        "id": 3,
+        "name": "BookNook"
+      },
+      "vendor_product_id": 6,
+      "unit_price_agorot": 11900,
+      "subtotal_agorot": 23800,
+      "discounts": [
+        {
+          "rule_key": "category",
+          "label": "Books -10%",
+          "basis_points": 1000,
+          "amount_agorot": 2380
+        },
+        {
+          "rule_key": "loyalty",
+          "label": "Gold member -5%",
+          "basis_points": 500,
+          "amount_agorot": 1071
+        }
+      ],
+      "discount_agorot": 3451,
+      "total_agorot": 20349,
+      "savings_agorot": 2000,
+      "alternatives": [
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 12900,
+          "extra_cost_agorot": 2000
+        },
+        {
+          "vendor": {
+            "id": 2,
+            "name": "MegaStore"
+          },
+          "unit_price_agorot": 13900,
+          "extra_cost_agorot": 4000
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 14500,
+          "extra_cost_agorot": 5200
+        }
+      ]
+    }
+  ],
+  "vendors": [
+    {
+      "vendor_id": 2,
+      "vendor_name": "MegaStore",
+      "product_ids": [
+        1
+      ],
+      "subtotal_agorot": 8490,
+      "discount_agorot": 425,
+      "total_agorot": 8065
+    },
+    {
+      "vendor_id": 1,
+      "vendor_name": "TechZone",
+      "product_ids": [
+        2
+      ],
+      "subtotal_agorot": 14950,
+      "discount_agorot": 1458,
+      "total_agorot": 13492
+    },
+    {
+      "vendor_id": 3,
+      "vendor_name": "BookNook",
+      "product_ids": [
+        3
+      ],
+      "subtotal_agorot": 23800,
+      "discount_agorot": 3451,
+      "total_agorot": 20349
+    }
+  ],
+  "totals": {
+    "subtotal_agorot": 47240,
+    "discount_agorot": 5334,
+    "total_agorot": 41906,
+    "savings_agorot": 2500
+  }
+}
