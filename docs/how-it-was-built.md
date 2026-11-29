@@ -1,6 +1,8 @@
 # How this was built
 
-This project was built by one developer working with Claude Code from 25 to 29 November 2026. This is a
+This project was built by one developer working with Claude Code, in short sessions between 25 and 29
+November 2026. **Those are calendar dates, not full days of work:** the developer came back to give
+direction, make decisions and check results, and the AI did much of the work in between. This is a
 summary of how we worked, how we made decisions, what we built, which parts were required and which are
 extra. It also covers what went wrong. It's based on the decision log, the working notes and the logs of
 the AI sessions. It isn't a transcript.
@@ -35,6 +37,8 @@ Four habits mattered most:
    something.
 
 ## 2. Timeline
+
+The dates show when each step happened, not how long it took.
 
 | Date | What happened |
 |---|---|
