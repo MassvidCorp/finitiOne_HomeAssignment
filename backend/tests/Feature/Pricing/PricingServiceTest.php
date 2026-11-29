@@ -101,7 +101,7 @@ final class PricingServiceTest extends TestCase
 
     public function test_a_warm_quote_runs_no_queries_and_an_authoritative_one_runs_one(): void
     {
-        app(OfferService::class)->warm();
+        app(OfferService::class)->forProducts(range(1, 7));
         $pricing = app(PricingService::class);
         $pricing->quote(self::goldenCart()); // fills the customer and discount keys
 

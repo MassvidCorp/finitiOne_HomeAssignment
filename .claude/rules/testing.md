@@ -55,9 +55,9 @@ trait AssertsQueryCount
 
 ## Style
 
-- Arrange with factories and named states (`Vendor::factory()->count(3)`). Prices are explicit
-  in the test, never random, when the assertion depends on them.
-- One behaviour per test, named as a sentence: `test_cheapest_vendor_wins_and_ties_break_on_vendor_id`.
+- Arrange with the seeded demo catalog (`$seed = true`) plus explicit inserts. There are no factories.
+  Prices are always explicit, never random.
+- One behaviour per test, named as a sentence: `test_equal_prices_break_on_the_lower_vendor_id_in_any_order`.
 - Assert JSON with `assertJsonPath` or fluent `AssertableJson` (it fails on unexpected keys
   unless `etc()`).
 - Report the real `make test` output. A failing test is reported, never deleted.

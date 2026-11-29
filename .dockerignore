@@ -1,0 +1,14 @@
+.git
+.local
+.claude
+docs
+**/.env
+**/node_modules
+**/vendor
+**/dist
+**/*.log
+backend/bootstrap/cache/*.php
+backend/.phpunit.cache
+backend/storage/framework/cache/data/*
+backend/storage/framework/sessions/*
+backend/storage/framework/views/*

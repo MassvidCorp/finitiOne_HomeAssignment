@@ -16,7 +16,7 @@ vendors, the system must:
 Each item points to where it is implemented and tested.
 
 - [x] Accept a cart input.
-  → `POST /api/cart/quote`, `POST /api/orders` → `CartRequest`, `CartQuoteController`, `OrderController`
+  → `POST /api/cart/quote`, `POST /api/orders` → `CartRequest`, `CartQuoteController`, `CheckoutController`
 - [x] Identify the lowest price for each product.
   → `app/Pricing/LowestPriceStrategy.php` (bound to `OfferSelectionStrategyInterface`) · `LowestPriceStrategyTest::test_cheapest_vendor_wins`
 - [x] Apply discount rules dynamically.
@@ -26,7 +26,7 @@ Each item points to where it is implemented and tested.
 - [x] Dispatch `NotifyVendorJob` for each vendor sub-order.
   → `app/Jobs/NotifyVendorJob.php`, dispatched after commit · `QueueTest::test_one_notify_job_per_sub_order_carrying_its_snapshot`
 - [x] Log the simulated vendor notification to `storage/logs/laravel.log`.
-  → `app/Notifiers/LogVendorNotifier.php` (`vendor.notified` line) · `make logs-vendor`, `make smoke`
+  → `app/Notifiers/LogVendorNotifier.php` (`vendor.notified` line) · `docker compose exec app smoke`
 - [x] Bind the discount rules and resolve them dynamically.
   → `app/Providers/PricingServiceProvider.php`: `tag([...])` + `giveTagged(...)`
 
@@ -50,7 +50,7 @@ Each item points to where it is implemented and tested.
 ## Bonus
 
 - [x] Tests: vendor grouping, lowest-price selection, discount application, job dispatching.
-  → `PricingServiceTest::test_two_vendors_lines_land_in_one_group_each`, `LowestPriceStrategyTest`, `tests/Unit/Discounts/*`, `QueueTest`, `NotifyVendorJobTest` (175 tests in total)
+  → `PricingServiceTest::test_two_vendors_lines_land_in_one_group_each`, `LowestPriceStrategyTest`, `tests/Unit/Discounts/*`, `QueueTest`, `NotifyVendorJobTest` (202 backend tests in total)
 - [x] `DiscountRuleInterface` with at least `CategoryDiscountRule` and `LoyaltyCustomerDiscountRule`.
   → `app/Contracts/DiscountRuleInterface.php`; `app/Discounts/` also has `QuantityThresholdRule`
 - [x] Rules resolved dynamically — new rules added without significantly changing order processing.

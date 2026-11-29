@@ -1,18 +1,29 @@
 import { apiFetch } from './client';
 import type {
   AuthResponse,
+  Category,
   LoginRequest,
   Order,
   OrderHistory,
   PlaceOrderRequest,
-  Product,
+  ProductFilter,
+  ProductPage,
   Quote,
   QuoteRequest,
   RegisterRequest,
 } from './types';
 
-export function getProducts(signal: AbortSignal): Promise<Product[]> {
-  return apiFetch('/products', { signal });
+export function getProducts(filter: ProductFilter, cursor: number | null, signal: AbortSignal): Promise<ProductPage> {
+  const query = new URLSearchParams();
+  if (filter.categoryId !== null) query.set('category', String(filter.categoryId));
+  if (filter.search !== '') query.set('search', filter.search);
+  if (cursor !== null) query.set('cursor', String(cursor));
+
+  return apiFetch(query.size === 0 ? '/products' : `/products?${query.toString()}`, { signal });
+}
+
+export function getCategories(signal: AbortSignal): Promise<Category[]> {
+  return apiFetch('/categories', { signal });
 }
 
 export function quoteCart(request: QuoteRequest, signal: AbortSignal): Promise<Quote> {

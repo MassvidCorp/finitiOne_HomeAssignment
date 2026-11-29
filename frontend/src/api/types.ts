@@ -22,11 +22,28 @@ export interface Product {
   id: number;
   sku: string;
   name: string;
-  category: { id: number; name: string };
+  category: Category;
+  /** every vendor that sells it, including those not listed */
   offer_count: number;
   best_offer: { vendor_product_id: number; vendor: VendorRef; price_agorot: number };
   /** Up to three other vendors, cheapest first */
   other_offers: OfferAlternative[];
+}
+
+export interface Category {
+  id: number;
+  name: string;
+}
+
+export interface ProductFilter {
+  categoryId: number | null;
+  search: string;
+}
+
+export interface ProductPage {
+  products: Product[];
+  /** pass back as ?cursor= for the next page; null on the last */
+  next_cursor: number | null;
 }
 
 export interface Customer {
@@ -143,7 +160,8 @@ export interface OrderHistory {
   orders: OrderSummary[];
   /** pass back as ?cursor= for the next page; null on the last */
   next_cursor: string | null;
-  summary: { orders_count: number; spent_agorot: number; discount_agorot: number; savings_agorot: number };
+  /** lifetime totals, on the first page only */
+  summary: { orders_count: number; spent_agorot: number; discount_agorot: number; savings_agorot: number } | null;
 }
 
 /** Every /auth response */

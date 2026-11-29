@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Api;
 
-use App\Services\OfferService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -67,7 +66,6 @@ final class OrderQueryBudgetTest extends ApiTestCase
             $productId = DB::table('products')->insertGetId(['category_id' => 1 + $i % 2, 'sku' => "ORD-BUDGET-{$i}", 'name' => "Budget item {$i}", 'created_at' => $now, 'updated_at' => $now]);
             DB::table('vendor_products')->insert(['vendor_id' => 1 + $i % 3, 'product_id' => $productId, 'price_agorot' => 1_000 + $i, 'is_active' => true, 'created_at' => $now, 'updated_at' => $now]);
         }
-        app(OfferService::class)->warm();
 
         $ids = DB::table('vendor_products')->where('is_active', true)->distinct()->orderBy('product_id')->limit($lines)->pluck('product_id');
         $cart = ['lines' => array_values($ids->map(static fn(mixed $id): array => ['product_id' => (int) $id, 'quantity' => 5])->all())];

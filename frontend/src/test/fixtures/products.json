@@ -1,258 +1,261 @@
-[
-  {
-    "id": 1,
-    "sku": "EL-MOUSE-01",
-    "name": "Wireless Mouse",
-    "category": {
+{
+  "products": [
+    {
       "id": 1,
-      "name": "Electronics"
-    },
-    "offer_count": 4,
-    "best_offer": {
-      "vendor_product_id": 2,
-      "vendor": {
-        "id": 2,
-        "name": "MegaStore"
+      "sku": "EL-MOUSE-01",
+      "name": "Wireless Mouse",
+      "category": {
+        "id": 1,
+        "name": "Electronics"
       },
-      "price_agorot": 8490
+      "offer_count": 4,
+      "best_offer": {
+        "vendor_product_id": 2,
+        "vendor": {
+          "id": 2,
+          "name": "MegaStore"
+        },
+        "price_agorot": 8490
+      },
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 1,
+            "name": "TechZone"
+          },
+          "unit_price_agorot": 8990,
+          "extra_cost_agorot": 500
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 9290,
+          "extra_cost_agorot": 800
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 9990,
+          "extra_cost_agorot": 1500
+        }
+      ]
     },
-    "other_offers": [
-      {
+    {
+      "id": 2,
+      "sku": "EL-CABLE-01",
+      "name": "USB-C Cable",
+      "category": {
+        "id": 1,
+        "name": "Electronics"
+      },
+      "offer_count": 4,
+      "best_offer": {
+        "vendor_product_id": 3,
         "vendor": {
           "id": 1,
           "name": "TechZone"
         },
-        "unit_price_agorot": 8990,
-        "extra_cost_agorot": 500
+        "price_agorot": 2990
       },
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 2,
+            "name": "MegaStore"
+          },
+          "unit_price_agorot": 2990,
+          "extra_cost_agorot": 0
         },
-        "unit_price_agorot": 9290,
-        "extra_cost_agorot": 800
-      },
-      {
-        "vendor": {
-          "id": 5,
-          "name": "CityMarket"
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 3290,
+          "extra_cost_agorot": 300
         },
-        "unit_price_agorot": 9990,
-        "extra_cost_agorot": 1500
-      }
-    ]
-  },
-  {
-    "id": 2,
-    "sku": "EL-CABLE-01",
-    "name": "USB-C Cable",
-    "category": {
-      "id": 1,
-      "name": "Electronics"
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 3490,
+          "extra_cost_agorot": 500
+        }
+      ]
     },
-    "offer_count": 4,
-    "best_offer": {
-      "vendor_product_id": 3,
-      "vendor": {
-        "id": 1,
-        "name": "TechZone"
-      },
-      "price_agorot": 2990
-    },
-    "other_offers": [
-      {
-        "vendor": {
-          "id": 2,
-          "name": "MegaStore"
-        },
-        "unit_price_agorot": 2990,
-        "extra_cost_agorot": 0
-      },
-      {
-        "vendor": {
-          "id": 5,
-          "name": "CityMarket"
-        },
-        "unit_price_agorot": 3290,
-        "extra_cost_agorot": 300
-      },
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
-        },
-        "unit_price_agorot": 3490,
-        "extra_cost_agorot": 500
-      }
-    ]
-  },
-  {
-    "id": 3,
-    "sku": "BK-CLEAN-01",
-    "name": "Clean Code",
-    "category": {
-      "id": 2,
-      "name": "Books"
-    },
-    "offer_count": 4,
-    "best_offer": {
-      "vendor_product_id": 6,
-      "vendor": {
-        "id": 3,
-        "name": "BookNook"
-      },
-      "price_agorot": 11900
-    },
-    "other_offers": [
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
-        },
-        "unit_price_agorot": 12900,
-        "extra_cost_agorot": 1000
-      },
-      {
-        "vendor": {
-          "id": 2,
-          "name": "MegaStore"
-        },
-        "unit_price_agorot": 13900,
-        "extra_cost_agorot": 2000
-      },
-      {
-        "vendor": {
-          "id": 5,
-          "name": "CityMarket"
-        },
-        "unit_price_agorot": 14500,
-        "extra_cost_agorot": 2600
-      }
-    ]
-  },
-  {
-    "id": 4,
-    "sku": "EL-KEYB-01",
-    "name": "Mechanical Keyboard",
-    "category": {
-      "id": 1,
-      "name": "Electronics"
-    },
-    "offer_count": 4,
-    "best_offer": {
-      "vendor_product_id": 7,
-      "vendor": {
-        "id": 1,
-        "name": "TechZone"
-      },
-      "price_agorot": 34900
-    },
-    "other_offers": [
-      {
-        "vendor": {
-          "id": 5,
-          "name": "CityMarket"
-        },
-        "unit_price_agorot": 35900,
-        "extra_cost_agorot": 1000
-      },
-      {
-        "vendor": {
-          "id": 2,
-          "name": "MegaStore"
-        },
-        "unit_price_agorot": 36900,
-        "extra_cost_agorot": 2000
-      },
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
-        },
-        "unit_price_agorot": 37900,
-        "extra_cost_agorot": 3000
-      }
-    ]
-  },
-  {
-    "id": 5,
-    "sku": "BK-PRAG-01",
-    "name": "The Pragmatic Programmer",
-    "category": {
-      "id": 2,
-      "name": "Books"
-    },
-    "offer_count": 3,
-    "best_offer": {
-      "vendor_product_id": 9,
-      "vendor": {
-        "id": 3,
-        "name": "BookNook"
-      },
-      "price_agorot": 15900
-    },
-    "other_offers": [
-      {
-        "vendor": {
-          "id": 5,
-          "name": "CityMarket"
-        },
-        "unit_price_agorot": 16900,
-        "extra_cost_agorot": 1000
-      },
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
-        },
-        "unit_price_agorot": 17900,
-        "extra_cost_agorot": 2000
-      }
-    ]
-  },
-  {
-    "id": 6,
-    "sku": "EL-HEAD-01",
-    "name": "Noise-Cancelling Headphones",
-    "category": {
-      "id": 1,
-      "name": "Electronics"
-    },
-    "offer_count": 4,
-    "best_offer": {
-      "vendor_product_id": 10,
-      "vendor": {
+    {
+      "id": 3,
+      "sku": "BK-CLEAN-01",
+      "name": "Clean Code",
+      "category": {
         "id": 2,
-        "name": "MegaStore"
+        "name": "Books"
       },
-      "price_agorot": 89900
+      "offer_count": 4,
+      "best_offer": {
+        "vendor_product_id": 6,
+        "vendor": {
+          "id": 3,
+          "name": "BookNook"
+        },
+        "price_agorot": 11900
+      },
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 12900,
+          "extra_cost_agorot": 1000
+        },
+        {
+          "vendor": {
+            "id": 2,
+            "name": "MegaStore"
+          },
+          "unit_price_agorot": 13900,
+          "extra_cost_agorot": 2000
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 14500,
+          "extra_cost_agorot": 2600
+        }
+      ]
     },
-    "other_offers": [
-      {
+    {
+      "id": 4,
+      "sku": "EL-KEYB-01",
+      "name": "Mechanical Keyboard",
+      "category": {
+        "id": 1,
+        "name": "Electronics"
+      },
+      "offer_count": 4,
+      "best_offer": {
+        "vendor_product_id": 7,
         "vendor": {
           "id": 1,
           "name": "TechZone"
         },
-        "unit_price_agorot": 92900,
-        "extra_cost_agorot": 3000
+        "price_agorot": 34900
       },
-      {
-        "vendor": {
-          "id": 4,
-          "name": "PrimeDeals"
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 35900,
+          "extra_cost_agorot": 1000
         },
-        "unit_price_agorot": 94900,
-        "extra_cost_agorot": 5000
+        {
+          "vendor": {
+            "id": 2,
+            "name": "MegaStore"
+          },
+          "unit_price_agorot": 36900,
+          "extra_cost_agorot": 2000
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 37900,
+          "extra_cost_agorot": 3000
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "sku": "BK-PRAG-01",
+      "name": "The Pragmatic Programmer",
+      "category": {
+        "id": 2,
+        "name": "Books"
       },
-      {
+      "offer_count": 3,
+      "best_offer": {
+        "vendor_product_id": 9,
         "vendor": {
-          "id": 5,
-          "name": "CityMarket"
+          "id": 3,
+          "name": "BookNook"
         },
-        "unit_price_agorot": 99900,
-        "extra_cost_agorot": 10000
-      }
-    ]
-  }
-]
+        "price_agorot": 15900
+      },
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 16900,
+          "extra_cost_agorot": 1000
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 17900,
+          "extra_cost_agorot": 2000
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "sku": "EL-HEAD-01",
+      "name": "Noise-Cancelling Headphones",
+      "category": {
+        "id": 1,
+        "name": "Electronics"
+      },
+      "offer_count": 4,
+      "best_offer": {
+        "vendor_product_id": 10,
+        "vendor": {
+          "id": 2,
+          "name": "MegaStore"
+        },
+        "price_agorot": 89900
+      },
+      "other_offers": [
+        {
+          "vendor": {
+            "id": 1,
+            "name": "TechZone"
+          },
+          "unit_price_agorot": 92900,
+          "extra_cost_agorot": 3000
+        },
+        {
+          "vendor": {
+            "id": 4,
+            "name": "PrimeDeals"
+          },
+          "unit_price_agorot": 94900,
+          "extra_cost_agorot": 5000
+        },
+        {
+          "vendor": {
+            "id": 5,
+            "name": "CityMarket"
+          },
+          "unit_price_agorot": 99900,
+          "extra_cost_agorot": 10000
+        }
+      ]
+    }
+  ],
+  "next_cursor": null
+}

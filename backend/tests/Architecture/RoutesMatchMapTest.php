@@ -6,6 +6,8 @@ namespace Tests\Architecture;
 
 use App\Http\Controllers\Api\CartQuoteController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CategoryController;
+use App\Http\Controllers\Api\CheckoutController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Middleware\AssignRequestId;
@@ -37,6 +39,7 @@ final class RoutesMatchMapTest extends TestCase
 
         $expected = [
             'GET api/auth/me → ' . AuthController::class . '@me',
+            'GET api/categories → ' . CategoryController::class . '@index',
             'GET api/me/orders → ' . OrderController::class . '@index +' . RequireCustomer::class,
             'GET api/orders/{order} → ' . OrderController::class . '@show +' . RequireCustomer::class,
             'GET api/products → ' . ProductController::class . '@index',
@@ -44,7 +47,7 @@ final class RoutesMatchMapTest extends TestCase
             'POST api/auth/logout → ' . AuthController::class . '@logout +' . EnsureSession::class,
             'POST api/auth/register → ' . AuthController::class . '@register +' . EnsureSession::class,
             'POST api/cart/quote → ' . CartQuoteController::class . '@store',
-            'POST api/orders → ' . OrderController::class . '@store +' . RequireCustomer::class . ' +' . RequireIdempotencyKey::class,
+            'POST api/orders → ' . CheckoutController::class . '@store +' . RequireCustomer::class . ' +' . RequireIdempotencyKey::class,
         ];
 
         $this->assertSame($expected, $actual);

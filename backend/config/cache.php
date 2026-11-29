@@ -138,6 +138,7 @@ return [
     'serializable_classes' => [
         App\Data\Offer::class,
         App\Data\ProductOffers::class,
+        App\Data\CategoryData::class,
         App\Data\CustomerData::class,
         App\Data\DiscountRuleRow::class,
         App\Data\AppliedDiscount::class,

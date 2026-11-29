@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use App\Helpers\SearchTerms;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -34,7 +35,7 @@ final class DemoSeeder extends Seeder
             ['id' => 5, 'name' => 'CityMarket', 'email' => 'sales@citymarket.example'],
         ], $now);
 
-        $this->insertWithIds('products', [
+        $products = [
             ['id' => 1, 'category_id' => 1, 'sku' => 'EL-MOUSE-01', 'name' => 'Wireless Mouse'],
             ['id' => 2, 'category_id' => 1, 'sku' => 'EL-CABLE-01', 'name' => 'USB-C Cable'],
             ['id' => 3, 'category_id' => 2, 'sku' => 'BK-CLEAN-01', 'name' => 'Clean Code'],
@@ -42,7 +43,15 @@ final class DemoSeeder extends Seeder
             ['id' => 5, 'category_id' => 2, 'sku' => 'BK-PRAG-01', 'name' => 'The Pragmatic Programmer'],
             ['id' => 6, 'category_id' => 1, 'sku' => 'EL-HEAD-01', 'name' => 'Noise-Cancelling Headphones'],
             ['id' => 7, 'category_id' => 1, 'sku' => 'EL-STAND-01', 'name' => 'Laptop Stand'],
-        ], $now);
+        ];
+        $this->insertWithIds('products', $products, $now);
+        DB::table('product_terms')->insert(array_merge(...array_map(
+            static fn(array $product): array => array_map(
+                static fn(string $term): array => ['term' => $term, 'product_id' => $product['id']],
+                SearchTerms::from("{$product['name']} {$product['sku']}"),
+            ),
+            $products,
+        )));
 
         $this->insertWithIds('vendor_products', [
             ['id' => 1, 'vendor_id' => 1, 'product_id' => 1, 'price_agorot' => 8990, 'is_active' => true],

@@ -105,7 +105,7 @@ final class PricingService
             $discounts[] = $discount;
         }
 
-        $alternatives = PriceComparison::alternatives($product, $quantity, config()->integer('marketplace.comparison.max_alternatives'));
+        $alternatives = PriceComparison::forQuantity($product->alternatives, $quantity);
 
         return new PricedLine(
             productId: $product->productId,

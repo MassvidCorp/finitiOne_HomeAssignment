@@ -33,11 +33,11 @@ final class OrderHistoryResource extends JsonResource
                 'items' => $order->items,
             ], $history->orders),
             'next_cursor' => $history->nextCursor,
-            'summary' => [
-                'orders_count' => $history->ordersCount,
-                'spent_agorot' => $history->spentAgorot,
-                'discount_agorot' => $history->discountAgorot,
-                'savings_agorot' => $history->savingsAgorot,
+            'summary' => $history->totals === null ? null : [
+                'orders_count' => $history->totals->ordersCount,
+                'spent_agorot' => $history->totals->spentAgorot,
+                'discount_agorot' => $history->totals->discountAgorot,
+                'savings_agorot' => $history->totals->savingsAgorot,
             ],
         ];
     }

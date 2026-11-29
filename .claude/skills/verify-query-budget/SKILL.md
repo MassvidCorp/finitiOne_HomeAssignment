@@ -20,7 +20,7 @@ that nothing queries inside a loop.
 
 | Case | Setup | Expect |
 |---|---|---|
-| warm | `OfferService::warm()`, then one request to fill the customer and discount keys | the warm budget |
+| warm | `OfferService::forProducts($ids)`, then one request to fill the customer and discount keys | the warm budget |
 | cold | `Cache::flush()` before the measured call | the cold budget |
 | order | warm, then `POST /orders` | 5, for 1 line and for 50 |
 

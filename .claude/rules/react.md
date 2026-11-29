@@ -9,7 +9,7 @@ The UI is deliberately small; the code quality bar is not. Sources:
 frontend/src/
   api/          client.ts (fetch wrapper: base URL, headers, error envelope → ApiError), types.ts (mirrors rules/api-contract.md), endpoints.ts
   features/
-    catalog/    CatalogPage, ProductCard, useProducts
+    catalog/    CatalogPage, ProductCard, useCatalogFilters, useProducts
     auth/       useMe, useAuthActions (login/register/logout), RequireAuth (+ safeNext), LoginPage, RegisterPage, AuthLayout, Field, UserMenu
     cart/       cartReducer.ts, CartContext (useCart), CartProvider, CartPanel, useQuote
     checkout/   ReviewPage, usePlaceOrder
@@ -25,11 +25,13 @@ pieces with no data fetching.
 
 | Data | Where | Key / config |
 |---|---|---|
-| products | `useQuery` | `['products']`, `staleTime: 5 * 60_000` |
+| products | `useInfiniteQuery` | `['products', { categoryId, search }]`, cursor = `next_cursor`, `staleTime: 5 * 60_000`. The server filters: never load everything and filter it here |
+| catalog filters | URL (`useSearchParams`) | `?category=&search=`, read during render by `useCatalogFilters`. Typing writes with `replace` after 300 ms, a category change and Clear push. The typed text is a draft tied to one history entry (`location.state`) |
+| categories | `useQuery` | `['categories']`, `staleTime: 60 * 60_000` |
 | signed-in customer | `useQuery` | `['me']`, `staleTime: Infinity`; written by sign-in/up/out, which also drop `quote`, `order`, `my-orders` |
-| quote | `useQuery` | `['quote', me.id, normalizedLines]`, `placeholderData: (prev) => prev`, `enabled: lines.length > 0 && me resolved` |
+| quote | `useQuery` | `['quote', me.id, normalizedLines]`, `placeholderData: keepPreviousData`, `staleTime: 60_000` (cart → review is one request; placing re-prices), `enabled: lines.length > 0 && me resolved` |
 | my orders | `useInfiniteQuery` | `['my-orders']`, cursor = `next_cursor` |
-| order | `useQuery` | `['order', id]`, seeded by `setQueryData` after placing |
+| order | `useQuery` | `['order', id]`, seeded by `setQueryData` after placing; polls while a vendor is pending, then `staleTime: Infinity` |
 | place order | `useMutation` | `onSuccess` → `setQueryData(['order', id])` → navigate to `/orders/:id/done` |
 | cart | `useReducer` + context, persisted to `localStorage` | `{ lines }` only: the customer is the session's, so the cart survives signing in |
 
@@ -43,6 +45,8 @@ pieces with no data fetching.
 - Sign-out navigates away **with `flushSync`** before clearing `['me']`. That needs
   `RouterProvider` from `react-router/dom` (app and tests), or the option is silently ignored.
 
+- **Retries live once**, in `api/queryClient.ts`: a 5xx up to twice, a 4xx never. `api/apiCalls.test.tsx`
+  fails if a request repeats.
 - **Query keys contain every input** of the query function. `normalizedLines` is sorted by
   product id, so `[A,B]` and `[B,A]` share a cache entry.
 - **Pass `signal` to fetch** in every `queryFn`. Superseded quote requests are cancelled, not raced.
@@ -63,6 +67,7 @@ pieces with no data fetching.
 - Handle user actions in event handlers, not Effects watching state.
 - Reset a component's state with `key`, not an Effect.
 - Every data view renders four states explicitly: **loading, error (with retry), empty, data**.
+- With `keepPreviousData`, show an empty state only when `!isPlaceholderData`. Test it with a delayed response and check the screen before it arrives; `findBy*` alone skips that moment.
 - Never compute prices or discounts on the client. Show what the quote endpoint returns.
 
 ## TypeScript

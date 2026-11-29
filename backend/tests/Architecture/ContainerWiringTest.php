@@ -13,9 +13,11 @@ use App\Discounts\QuantityThresholdRule;
 use App\Notifiers\LogVendorNotifier;
 use App\Pricing\LowestPriceStrategy;
 use App\Services\AuthService;
+use App\Services\CatalogService;
 use App\Services\CustomerService;
 use App\Services\DiscountConfigService;
 use App\Services\OfferService;
+use App\Services\OrderReadService;
 use App\Services\OrderService;
 use App\Services\PricingService;
 use App\Services\VendorNotificationService;
@@ -66,8 +68,8 @@ final class ContainerWiringTest extends TestCase
     /** @return array<string, array{class-string}> */
     public static function services(): array
     {
-        $services = [OfferService::class, CustomerService::class, DiscountConfigService::class,
-            PricingService::class, OrderService::class, VendorNotificationService::class, AuthService::class];
+        $services = [OfferService::class, CatalogService::class, CustomerService::class, DiscountConfigService::class,
+            PricingService::class, OrderReadService::class, OrderService::class, VendorNotificationService::class, AuthService::class];
 
         return array_combine(array_map(static fn(string $s): string => class_basename($s), $services), array_map(static fn(string $s): array => [$s], $services));
     }

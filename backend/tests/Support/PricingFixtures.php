@@ -23,7 +23,7 @@ final class PricingFixtures
     {
         $offer = self::offer(1, $priceAgorot);
 
-        return new ProductOffers($productId, "SKU-{$productId}", "Product {$productId}", $categoryId, "Category {$categoryId}", [$offer], $offer);
+        return new ProductOffers($productId, "SKU-{$productId}", "Product {$productId}", $categoryId, "Category {$categoryId}", 1, $offer, []);
     }
 
     public static function line(int $quantity = 1, int $categoryId = 1, int $priceAgorot = 10_000, ?int $remainingAgorot = null): PricingLine

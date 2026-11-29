@@ -4,6 +4,9 @@ import { quoteCart } from '../../api/endpoints';
 import type { Quote, QuoteRequest } from '../../api/types';
 import { useMe } from '../auth/useMe';
 
+/** Cart → review reuses the quote. Placing the order always re-prices it on the server. */
+const QUOTE_STALE_MS = 60_000;
+
 /** The customer is part of the key: the same cart costs a Gold member less than a guest. */
 export function quoteKey(customerId: number | null, request: QuoteRequest | null) {
   return ['quote', customerId, request?.lines ?? []] as const;
@@ -26,6 +29,6 @@ export function useQuote(request: QuoteRequest | null): UseQueryResult<Quote, Ap
     // Wait for the session check, so a signed-in customer is never priced as a guest first.
     enabled: request !== null && !me.isPending,
     placeholderData: keepPreviousData,
-    retry: (failures, error) => error.status >= 500 && failures < 2,
+    staleTime: QUOTE_STALE_MS,
   });
 }

@@ -7,6 +7,8 @@ namespace App\Providers;
 use App\Contracts\VendorNotifierInterface;
 use App\Notifiers\LogVendorNotifier;
 use App\Services\AuthService;
+use App\Services\CatalogService;
+use App\Services\OrderReadService;
 use App\Services\OrderService;
 use App\Services\VendorNotificationService;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -26,6 +28,8 @@ final class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(VendorNotifierInterface::class, LogVendorNotifier::class);
 
+        $this->app->singleton(CatalogService::class);
+        $this->app->singleton(OrderReadService::class);
         $this->app->singleton(OrderService::class);
         $this->app->singleton(VendorNotificationService::class);
         $this->app->singleton(AuthService::class);

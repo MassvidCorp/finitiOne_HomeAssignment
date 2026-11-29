@@ -4,8 +4,8 @@ An order service for a multi-vendor marketplace: it picks the cheapest vendor pe
 applies a pluggable discount engine, splits each order into per-vendor sub-orders, and notifies
 vendors via a queue. Requirements: `docs/requirements.md`. Architecture: `docs/architecture.md`.
 
-**Asked to install, run or check this project?** Follow `AGENTS.md`: setup, the four verification
-commands, and troubleshooting. The rest of this file is for changing the code.
+**Asked to install, run or check this project?** Follow `INIT.md`: Docker-only setup, the
+verification commands, and troubleshooting. The rest of this file is for changing the code.
 
 Engineering priorities, in order: **correct money**, **a clean, extensible rule engine**,
 **transactional writes with reliable queueing**, **tests**, **efficiency**.
@@ -17,7 +17,7 @@ Engineering priorities, in order: **correct money**, **a clean, extensible rule 
 | Language | **PHP 8.3** | Write 8.3-compatible code only — no 8.4+ features (`rules/php.md`) |
 | Framework | **Laravel 13** | Requires PHP ≥ 8.3 |
 | Database | **SQL Server 2022** (Developer) | `sqlsrv` + `pdo_sqlsrv` 5.13.x, ODBC Driver 18 |
-| Cache + queue | **Redis 7** | Cache tags, locks, and the queue all live here — never in SQL Server |
+| Cache + queue | **Redis 7** | The cache, sessions and queue all live here — never in SQL Server |
 | Frontend | **React 19.2 + TypeScript + Vite + TanStack Query v5** | React Compiler on |
 | Runtime | **Docker Compose only** | Nothing is installed on the host. Every command runs in a container |
 
@@ -49,12 +49,20 @@ HTTP → Middleware → routes/api.php → FormRequest → Controller → Servic
 | `docker/**`, `compose.yaml` | `references/sqlserver-docker.md` |
 
 **Wiring:** `.claude/context/dependency-map.md`: every class's dependencies and callers, the
-owner of each table and cache key, and each entry point's call chain and query budget. Read it
-before adding a dependency, a query or a cache key.
+owner of each table and cache key, and each entry point's call chain and query budget. Look it up
+with `.claude/tools/ctx find <word>` before adding a dependency, a query or a cache key.
 
 Deep facts with sources (versions, APIs, gotchas): `.claude/references/`.
 Each reference marks facts as **verified** (read in official docs) or **verify-on-scaffold**
 (confirm against `vendor/` once Laravel is installed).
+
+## Agents
+
+`/pipeline <task>` runs five agents: `analyzer` → `planner` → a person approves → `implementer` →
+`code-reviewer` → `qa`. Only a person starts it. How it works, and its guardrails: `.claude/README.md`.
+
+**Look up context instead of reading whole files:** `.claude/tools/ctx find <word>` for the map, and
+`.claude/tools/ctx section <doc> <heading>` for one section of a document.
 
 ## Skills
 
@@ -64,6 +72,7 @@ Each reference marks facts as **verified** (read in official docs) or **verify-o
 | `new-endpoint` | adding or changing a route or a request/response shape, through every layer |
 | `verify-query-budget` | after touching a service, relation, resource or cache key. Finds the extra query |
 | `sync-dependency-map` | after changing a class, constructor, query, cache key or route |
+| `pipeline` | a person types `/pipeline <task>` for a change worth planning |
 | `pre-push-check` | before every push and before calling a stage done |
 
 ## Non-negotiables
@@ -78,8 +87,11 @@ Each reference marks facts as **verified** (read in official docs) or **verify-o
 
 ## Commands
 
+Running the app needs only `docker compose up -d --build --wait`. The Makefile is for developing: it adds
+`compose.dev.yaml`, which mounts the source.
+
 ```bash
-make install     # first run: image, Composer + npm dependencies, app key
+make install     # first run: images, Composer + npm dependencies, app key
 make up          # start every service and wait for health (API :8080, SPA :5173)
 make test        # php artisan test inside the app container (against marketplace_test DB)
 make lint        # pint --test + phpstan (level 8) + eslint + tsc -b

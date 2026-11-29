@@ -4,3 +4,6 @@ docs/brief.pdf
 
 # compose settings (copy of .env.example)
 /.env
+
+# each person's own Claude Code permissions
+.claude/settings.local.json

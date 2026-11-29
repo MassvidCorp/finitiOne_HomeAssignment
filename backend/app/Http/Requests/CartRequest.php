@@ -27,7 +27,7 @@ abstract class CartRequest extends FormRequest
     {
         /** @var array{lines: non-empty-list<array{product_id: int|string, quantity: int|string}>} $data */
         $data = $this->validated();
-        $customerId = Auth::guard('web')->id(); // from the session, never the body: no query
+        $customerId = Auth::guard('web')->id(); // from the session, never the body
 
         return new Cart(
             customerId: $customerId === null ? null : (int) $customerId,

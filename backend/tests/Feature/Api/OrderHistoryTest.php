@@ -59,7 +59,8 @@ final class OrderHistoryTest extends ApiTestCase
             ->assertJsonPath('orders.0.id', $first)
             ->assertJsonPath('orders.0.vendor_count', 3)
             ->assertJsonPath('orders.0.items.0', ['product_name' => 'Wireless Mouse', 'quantity' => 1])
-            ->assertJsonPath('next_cursor', null);
+            ->assertJsonPath('next_cursor', null)
+            ->assertJsonPath('summary', null);
     }
 
     public function test_the_status_rollup_counts_vendors_still_being_notified(): void
@@ -79,7 +80,7 @@ final class OrderHistoryTest extends ApiTestCase
         $this->apiGet('/api/me/orders?cursor=not-a-ulid')->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_FAILED');
     }
 
-    public function test_listing_costs_four_queries_for_one_order_or_a_full_page(): void
+    public function test_listing_costs_four_queries_for_any_page_size_and_three_on_later_pages(): void
     {
         $this->placeGolden('history-budget-key-001');
         $this->assertQueryCount(4, fn() => $this->apiGet('/api/me/orders')->assertOk());
@@ -88,6 +89,10 @@ final class OrderHistoryTest extends ApiTestCase
             $this->place(['lines' => [['product_id' => 1, 'quantity' => 1]]], 8_065, "history-budget-key-{$i}x");
         }
         $this->assertQueryCount(4, fn() => $this->apiGet('/api/me/orders')->assertOk()->assertJsonCount(10, 'orders'));
+
+        $this->place(['lines' => [['product_id' => 1, 'quantity' => 1]]], 8_065, 'history-budget-key-11x');
+        $cursor = $this->apiGet('/api/me/orders')->json('next_cursor');
+        $this->assertQueryCount(3, fn() => $this->apiGet("/api/me/orders?cursor={$cursor}")->assertOk()->assertJsonCount(1, 'orders'));
     }
 
     private function placeGolden(string $key): string

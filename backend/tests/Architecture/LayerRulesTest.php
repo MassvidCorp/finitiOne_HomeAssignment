@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Architecture;
 
 use App\Services\AuthService;
+use App\Services\CatalogService;
 use App\Services\CustomerService;
 use App\Services\DiscountConfigService;
 use App\Services\OfferService;
+use App\Services\OrderReadService;
 use App\Services\OrderService;
 use App\Services\PricingService;
 use App\Services\VendorNotificationService;
@@ -27,10 +29,12 @@ final class LayerRulesTest extends TestCase
     /** The service graph (map §1): each service may inject only these services. */
     private const array SERVICE_GRAPH = [
         OfferService::class => [],
+        CatalogService::class => [OfferService::class],
         CustomerService::class => [],
         DiscountConfigService::class => [],
         PricingService::class => [OfferService::class, CustomerService::class, DiscountConfigService::class],
-        OrderService::class => [PricingService::class],
+        OrderReadService::class => [],
+        OrderService::class => [PricingService::class, OrderReadService::class],
         VendorNotificationService::class => [OrderService::class],
         AuthService::class => [CustomerService::class],
     ];
@@ -50,7 +54,7 @@ final class LayerRulesTest extends TestCase
             'controllers' => ['Http/Controllers', [self::MODELS, self::DB, self::CACHE], ['/\\\\?\b(DB|Cache)::/']],
             'middleware' => ['Http/Middleware', [self::MODELS, self::DB, self::SERVICES], ['/\\\\?\bDB::/']],
             'requests' => ['Http/Requests', [self::MODELS, self::DB, self::CACHE, self::SERVICES], ['/\\\\?\b(DB|Cache)::/']],
-            'resources' => ['Http/Resources', [self::MODELS, self::DB, self::CACHE, self::SERVICES], ['/\\\\?\b(DB|Cache)::/']],
+            'resources' => ['Http/Resources', [self::MODELS, self::DB, self::CACHE, self::SERVICES, 'App\\Helpers\\'], ['/\bconfig\(/', '/\\\\?\b(DB|Cache)::/']],
             'helpers' => ['Helpers', $pure, $pureCalls],
             'discount rules' => ['Discounts', $pure, $pureCalls],
             'pricing strategies' => ['Pricing', $pure, $pureCalls],
@@ -174,7 +178,7 @@ final class LayerRulesTest extends TestCase
         foreach (['Http/Controllers', 'Http/Middleware', 'Http/Requests', 'Http/Resources', 'Helpers', 'Discounts', 'Pricing', 'Data', 'Jobs', 'Console/Commands', 'Services'] as $dir) {
             $this->assertNotEmpty(self::phpFiles($dir), "No PHP files found in app/{$dir}");
         }
-        $this->assertContains('App\\Services\\OfferService', self::imports((string) file_get_contents(self::root() . '/app/Http/Controllers/Api/ProductController.php')));
+        $this->assertContains('App\\Services\\CatalogService', self::imports((string) file_get_contents(self::root() . '/app/Http/Controllers/Api/ProductController.php')));
     }
 
     /** @return list<string> absolute paths */

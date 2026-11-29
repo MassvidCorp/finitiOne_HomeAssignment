@@ -11,9 +11,8 @@ use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Routes that act for a customer (place an order, read orders). It checks the session's customer
- * id only, not the customer row, so it costs no query; Sanctum's stateful middleware has
- * already started the session and checked the CSRF token.
+ * Routes that act for a customer (place an order, read orders). Sanctum's stateful middleware has
+ * already started the session, checked the CSRF token and loaded the customer, so this adds no query.
  */
 final class RequireCustomer
 {

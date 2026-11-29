@@ -22,17 +22,14 @@ vendor's notification arrive, and come back to your order history and what you s
 
 ## Run it
 
-Using a coding agent? Ask it to read `AGENTS.md` and follow it. It installs the stack, runs every
+Using a coding agent? Ask it to read [INIT.md](INIT.md) and follow it. It installs the stack, runs every
 check and reports the results.
 
-Requirements: Docker with Compose v2, and about 3 GB of free RAM (SQL Server needs 2 GB).
+The only requirement is Docker with Compose v2 (Windows, macOS or Linux) and about 3 GB of free
+RAM. There is no `.env` to create and nothing else to install.
 
 ```bash
-cp .env.example .env              # local-only values; set UID/GID to `id -u` / `id -g`
-cp backend/.env.example backend/.env
-make install                      # builds the PHP image, installs Composer and npm dependencies
-make up                           # starts all seven services and waits for health
-make fresh                        # creates the schema, seeds the demo catalog, warms the cache
+docker compose up -d --build --wait
 ```
 
 | | URL |
@@ -40,7 +37,15 @@ make fresh                        # creates the schema, seeds the demo catalog, 
 | The app | <http://localhost:5173> |
 | The API | <http://localhost:8080/api> (send `Accept: application/json` and `X-Api-Key: local-spa-key`) |
 
-`make install` takes a few minutes the first time (it builds the image and downloads packages).
+It builds the images, creates the databases, loads the demo data and waits until the app is
+healthy. The first run takes several minutes. Then check the whole flow, from sign-in to the vendor
+notifications in the log:
+
+```bash
+docker compose exec app smoke
+```
+
+`docker compose down` stops it and keeps the data; `docker compose down -v` deletes the data too.
 
 ### A two-minute walkthrough
 
@@ -63,8 +68,8 @@ Demo accounts (password `password` for all three; the sign-in page fills them in
    `docker compose exec app php artisan offers:set-price 6 12900`. Submitting now shows the new
    total and asks you to confirm it; nothing is charged at a price you didn't see.
 5. Place the order, then open **View order details**: three sub-orders *Notifying vendor…*, each
-   turning *Vendor notified* as the queue worker processes its job (`make logs-vendor` shows the
-   log lines). **My orders** lists every order with your lifetime totals and savings.
+   turning *Vendor notified* as the queue worker processes its job (watch the log
+   with `docker compose exec app tail -f storage/logs/laravel.log`). **My orders** lists every order with your lifetime totals and savings.
 
 ## How it works
 
@@ -92,14 +97,17 @@ HTTP → middleware → route → FormRequest → controller → service → (ru
   throttled; another customer's order is a plain 404.
 - **Honest savings.** Every item is compared with the other vendors' prices, and "you saved" is
   measured against the next-cheapest one. Orders keep the comparison they were placed with.
-- **Few queries, by design.** The cheapest offer per product is precomputed and cached. A warm
-  quote costs 0 queries, an order costs 6 (for 1 line or 50), order history costs 4 per page,
-  and tests enforce every budget. Being signed in adds none.
+- **Few queries, by design.** The cheapest offer per product is precomputed and cached. With a
+  warm cache, a quote costs 0 queries, an order costs 6 (for 1 line or 50) and the first page of order
+  history costs 4. Each signed-in request adds one primary-key lookup, for Laravel's session check, and
+  tests enforce these budgets.
 
 Further reading:
 
 | Document | What's in it |
 |---|---|
+| [docs/how-it-was-built.md](docs/how-it-was-built.md) | how the developer and AI worked together, how decisions were made, what was required, what's extra, and what went wrong |
+| [docs/data-model.html](docs/data-model.html) | a diagram of the database and caching. Download or clone the project, then open it in a browser |
 | [docs/architecture.md](docs/architecture.md) | schema, API, the pricing algorithm with a worked example, order flow, caching, test plan |
 | [docs/decisions.md](docs/decisions.md) | every non-obvious choice, the alternative, and why |
 | [docs/requirements.md](docs/requirements.md) | the feature checklist |
@@ -130,23 +138,40 @@ curl -s -c jar -b jar "${H[@]}" "$B/api/me/orders"                              
 | Method | Path | |
 |---|---|---|
 | GET | `/sanctum/csrf-cookie` | sets the `XSRF-TOKEN` cookie the web app echoes on writes |
-| GET | `/api/products` | buyable products with their best offer and the other vendors' prices |
+| GET | `/api/categories` | the categories |
+| GET | `/api/products?category=&search=&cursor=` | a page of buyable products with their best offer and the other vendors' prices |
 | POST | `/api/cart/quote` | price a cart: vendors, discounts, savings, the comparison, the sub-order preview |
 | POST | `/api/auth/register` · `login` · `logout` | accounts (session cookie) |
 | GET | `/api/auth/me` | the signed-in customer, or `null` |
 | POST | `/api/orders` | place an order, signed in (`Idempotency-Key` header, `expected_total_agorot` in the body) |
 | GET | `/api/orders/{id}` | one of your orders with its sub-orders, notification status and price comparison |
-| GET | `/api/me/orders?cursor=` | your orders, newest first, with lifetime totals |
+| GET | `/api/me/orders?cursor=` | your orders, newest first; lifetime totals on the first page |
 
 Every error has the same shape: `{"error": {"code", "message", "details"}, "request_id"}`.
 Every code is listed in [.claude/rules/api-contract.md](.claude/rules/api-contract.md).
 
+## Built with AI, with guardrails
+
+This project is set up for AI to work on it safely. Agents look up only the context they need, and
+`/pipeline` takes a task through five specialist agents: analysis, plan, code, review and browser
+testing. A person approves the plan. Checks, not just prompts, keep each agent in its role and tie
+every review to the exact code it covered. See [.claude/README.md](.claude/README.md), and
+[a real run](docs/how-it-was-built.md#6-the-ai-pipeline-and-a-real-run), including what it caught and
+where it got stuck.
+
 ## Develop
 
+`docker compose up` runs the code baked into the images. To edit it live, the optional Makefile
+(macOS, Linux or WSL) adds `compose.dev.yaml`, which mounts the source. On Linux, if `id -u` isn't
+1000, set `UID` and `GID` in `.env` first (see `.env.example`).
+
 ```bash
-make test            # backend: 175 tests on SQL Server (database marketplace_test)
-make test-frontend   # frontend: 30 tests (Vitest, Testing Library, MSW)
+make install         # once: images, Composer and npm packages, app key
+make up              # start with the source mounted
+make test            # backend: 202 tests on SQL Server (database marketplace_test)
+make test-frontend   # frontend: 50 tests (Vitest, Testing Library, MSW)
 make smoke           # end-to-end on the running stack: sign in, quote, order, vendor log lines
+make ai-check        # the agents' guard, and the dependency map against the code
 make lint            # Pint, PHPStan level 8, ESLint, tsc
 make fresh           # reset the database and the cache to the demo data
 make logs-vendor     # follow the vendor notifications
@@ -155,16 +180,16 @@ make sql             # a sqlcmd shell
 
 | Command | Does |
 |---|---|
-| `php artisan catalog:warm` | rebuild every product's cached best offer (also runs when the app container starts) |
 | `php artisan offers:set-price {offer} {agorot}` | change one offer's price; the cache is rebuilt in place |
 
 Run artisan commands with `docker compose exec app php artisan …`.
 
 ```
-compose.yaml, Makefile   the runtime
+compose.yaml             the app, self-contained
+compose.dev.yaml         live-editing mounts, used by the Makefile
 backend/                 Laravel API
 frontend/                React app
-docker/                  PHP image, nginx, SQL Server init script
-docs/                    requirements, architecture, decisions
-.claude/                 conventions, references, dependency map, workflows
+docker/                  images: PHP, nginx, frontend, SQL Server init
+docs/                    requirements, architecture, decisions, data model, how it was built
+.claude/                 how AI works here: context, rules, agents, guardrails
 ```

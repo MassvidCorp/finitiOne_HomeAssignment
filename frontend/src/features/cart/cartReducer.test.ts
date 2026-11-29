@@ -18,7 +18,7 @@ describe('cartReducer', () => {
     expect(cartReducer(cart, { type: 'setQuantity', productId: 1, quantity }).lines).toEqual({ 2: 1 });
   });
 
-  it('clears the lines but keeps the customer', () => {
+  it('clears every line', () => {
     expect(cartReducer({ lines: { 1: 1 } }, { type: 'clear' })).toEqual({ lines: {} });
   });
 

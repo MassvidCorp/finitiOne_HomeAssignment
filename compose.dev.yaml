@@ -1,0 +1,17 @@
+# Live editing: the same stack with the source mounted from the host. The Makefile uses both files:
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d
+x-source: &source
+  volumes:
+    - ./backend:/var/www
+    - ./backend/storage/logs:/var/www/storage/logs
+
+services:
+  setup: *source
+  app: *source
+  queue: *source
+  nginx:
+    volumes:
+      - ./backend:/var/www:ro
+  frontend:
+    volumes:
+      - ./frontend:/app

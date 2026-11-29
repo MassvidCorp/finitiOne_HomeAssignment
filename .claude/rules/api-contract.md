@@ -12,7 +12,7 @@ The contract between `backend/` and `frontend/`. Change it on both sides in the 
 | 2 | `EnsureApiKey` | `X-Api-Key` matches `config('marketplace.api_keys')`, compared with `hash_equals` | 401 |
 | 3 | `EnsureFrontendRequestsAreStateful` (Sanctum) | a request whose `Origin`/`Referer` is in `SANCTUM_STATEFUL_DOMAINS` (the SPA) gets the session cookie, and its writes must carry `X-XSRF-TOKEN` | 419 `CSRF_TOKEN_MISMATCH` |
 | 4 | `throttle:api` | `marketplace.rate_limit_per_minute` per IP, counted in Redis | 429 |
-| route | `RequireCustomer` (`POST /orders`, `GET /orders/{id}`, `GET /me/orders`) | the session holds a customer id (no query) | 401 `UNAUTHENTICATED` |
+| route | `RequireCustomer` (`POST /orders`, `GET /orders/{id}`, `GET /me/orders`) | the request is signed in (uses the customer Sanctum already loaded: no extra query) | 401 `UNAUTHENTICATED` |
 | route | `EnsureSession` (`/auth/register`, `/auth/login`, `/auth/logout`) | the request has a session, i.e. came from the SPA's origin | 400 `SESSION_REQUIRED` |
 | route | `RequireIdempotencyKey` (POST `/orders` only) | `Idempotency-Key` header, 16–64 chars `[A-Za-z0-9_-]` | 400 `IDEMPOTENCY_KEY_REQUIRED` |
 
@@ -32,15 +32,16 @@ Sanctum's SPA mode, an httpOnly session cookie in Redis plus a CSRF token. No AP
 
 | Method | Path | Controller@method | Service call |
 |---|---|---|---|
-| GET | `/api/products` | `ProductController@index` | `OfferService::catalog()` |
+| GET | `/api/products?category=&search=&cursor=` | `ProductController@index` | `CatalogService::page(...)` |
+| GET | `/api/categories` | `CategoryController@index` | `CatalogService::categories()` |
 | POST | `/api/cart/quote` | `CartQuoteController@store` | `PricingService::quote(Cart)` (guest → standard tier) |
 | POST | `/api/auth/register` | `AuthController@register` | `AuthService::register(...)` → 201 |
 | POST | `/api/auth/login` | `AuthController@login` | `AuthService::login(...)` |
 | POST | `/api/auth/logout` | `AuthController@logout` | `AuthService::logout(...)` → 204 |
 | GET | `/api/auth/me` | `AuthController@me` | `AuthService::current()` |
-| POST | `/api/orders` | `OrderController@store` | `OrderService::place(Cart, expectedTotal, key)` |
-| GET | `/api/orders/{order}` | `OrderController@show` | `OrderService::find(string $id, int $customerId)` |
-| GET | `/api/me/orders?cursor=` | `OrderController@index` | `OrderService::history(int $customerId, ?string $cursor)` |
+| POST | `/api/orders` | `CheckoutController@store` | `OrderService::place(Cart, expectedTotal, key)` |
+| GET | `/api/orders/{order}` | `OrderController@show` | `OrderReadService::find(string $id, int $customerId)` |
+| GET | `/api/me/orders?cursor=` | `OrderController@index` | `OrderReadService::history(int $customerId, ?string $cursor)` |
 
 Request body for quote and order (the client never sends a price, and never a customer: that is
 the session's):
@@ -50,8 +51,8 @@ the session's):
 ```
 
 Every `/auth/*` response is `{ "customer": { "id", "name", "loyalty_tier" } | null }`.
-`GET /me/orders` returns `{ "orders": [...], "next_cursor": "<last id>" | null, "summary": {...} }`:
-the one list endpoint, so it carries its paging and totals beside the list instead of a `meta` key.
+`GET /me/orders` returns `{ "orders": [...], "next_cursor": "<last id>" | null, "summary": {...} | null }`
+(`summary` on the first page only), and `GET /products` returns `{ "products": [...], "next_cursor": <last id> | null }`. Paged lists carry their paging beside the list instead of a `meta` key.
 
 Quote lines, order items and products carry the **price comparison**: `alternatives` (products:
 `other_offers`), up to three other vendors cheapest first, each
@@ -78,7 +79,7 @@ Error, always this shape:
 | `PRODUCT_UNAVAILABLE` | 422 | `PricingService`: product missing or has no active offer. `details.product_ids` |
 | `PRICE_CHANGED` | 409 | `OrderService`: total ≠ `expected_total_agorot`. `details.quote` is the fresh quote; nothing written |
 | `CUSTOMER_NOT_FOUND` | 422 | `CustomerService` (a session for a customer that no longer exists) |
-| `ORDER_NOT_FOUND` | 404 | `OrderService::find`, including another customer's order (ids reveal nothing) |
+| `ORDER_NOT_FOUND` | 404 | `OrderReadService::find`, including another customer's order (ids reveal nothing) |
 | `UNAUTHENTICATED` | 401 | `RequireCustomer` |
 | `SESSION_REQUIRED` | 400 | `EnsureSession` |
 | `CSRF_TOKEN_MISMATCH` | 419 | Sanctum's CSRF check on a stateful write |

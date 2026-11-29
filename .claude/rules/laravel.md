@@ -91,10 +91,10 @@ try/catch.
 
 ## Middleware registration
 
-`bootstrap/app.php` → `withMiddleware()`: `$middleware->api(prepend: [AssignRequestId::class,
-EnsureJsonRequest::class, EnsureApiKey::class])`. Route-specific middleware
-(`RequireIdempotencyKey`) is attached on the route. Add `throttle:api` to the api group
-explicitly, because the default api group has no throttle.
+`bootstrap/app.php` → `withMiddleware()`: `$middleware->prepend(AssignRequestId::class)` (global), then
+`api(prepend: [EnsureJsonRequest::class, EnsureApiKey::class])`, `throttleApi('api', redis: true)` (the
+default api group has no throttle) and `statefulApi()`. Route middleware (`RequireIdempotencyKey`,
+`RequireCustomer`, `EnsureSession`) is attached in `routes/api.php`.
 
 ## Auth (decision 27)
 
@@ -103,11 +103,13 @@ explicitly, because the default api group has no throttle.
   `/sanctum/csrf-cookie` route. There is no `personal_access_tokens` table.
 - Sessions live in Redis DB 2 (`SESSION_DRIVER=redis`, `SESSION_CONNECTION=session`), apart from
   the cache (DB 1) and the queue (DB 0).
-- Read the customer **id** with `Auth::guard('web')->id()` (session only). `auth:sanctum` and
-  `$request->user()` load the row: one query per request, which the budgets don't allow.
+- Read the customer **id** with `Auth::guard('web')->id()`. Laravel's `id()` loads the customer row
+  first, but Sanctum's `AuthenticateSession` has already loaded it, once per signed-in request. Keep that
+  middleware: it ends old sessions after a password change (decision 44).
 - Sign-in and sign-up call `$session->regenerate()`; sign-out calls `invalidate()` and
   `regenerateToken()`. `AuthService` receives the session as a parameter.
-- Tests: `actingAs($customer, 'web')` in `ApiTestCase::signIn()`. Laravel skips the CSRF check while
+- Tests: `actingAs($customer, 'web')` in `ApiTestCase::signIn()`, except query budgets, which need a real
+  sign-in (`SessionQueryBudgetTest`). Laravel skips the CSRF check while
   running unit tests, so CSRF is proven against the live stack (README → "Check it yourself").
 
 ## Transactions

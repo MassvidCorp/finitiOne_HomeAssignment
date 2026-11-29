@@ -1,12 +1,15 @@
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { ApiError } from '../../api/client';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { getProducts } from '../../api/endpoints';
-import type { Product } from '../../api/types';
+import type { ProductFilter } from '../../api/types';
 
-export function useProducts(): UseQueryResult<Product[], ApiError> {
-  return useQuery({
-    queryKey: ['products'],
-    queryFn: ({ signal }) => getProducts(signal),
+/** The matching products, a page at a time. The server filters, so only what is shown is loaded. */
+export function useProducts(filter: ProductFilter) {
+  return useInfiniteQuery({
+    queryKey: ['products', filter],
+    queryFn: ({ pageParam, signal }) => getProducts(filter, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: (page) => page.next_cursor,
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
   });
 }

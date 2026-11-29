@@ -69,8 +69,7 @@ final class AuthService
     }
 
     /**
-     * The signed-in customer, or null for a guest. The session holds only the id, so this is the
-     * cached customer: no query when warm.
+     * The signed-in customer, or null for a guest. Served from the cache, so it adds no query when warm.
      *
      * @throws \App\Exceptions\Domain\CustomerNotFound
      */

@@ -6,7 +6,6 @@ namespace App\Helpers;
 
 use App\Data\Offer;
 use App\Data\OfferAlternative;
-use App\Data\ProductOffers;
 
 /**
  * The price comparison shown to the shopper: the other vendors of a product, cheapest first,
@@ -15,15 +14,16 @@ use App\Data\ProductOffers;
 final class PriceComparison
 {
     /**
-     * O(V log V) for V offers of one product.
+     * The comparison for one unit. O(V log V) for V offers, once, when OfferService builds the product.
      *
+     * @param list<Offer> $offers
      * @return list<OfferAlternative> the cheapest $limit offers other than the chosen one
      */
-    public static function alternatives(ProductOffers $product, int $quantity, int $limit): array
+    public static function perUnit(array $offers, Offer $best, int $limit): array
     {
         $others = array_values(array_filter(
-            $product->offers,
-            static fn(Offer $offer): bool => $offer->vendorProductId !== $product->best->vendorProductId,
+            $offers,
+            static fn(Offer $offer): bool => $offer->vendorProductId !== $best->vendorProductId,
         ));
         // Same order as LowestPriceStrategy: price, then vendor id, so the list is deterministic.
         usort($others, static fn(Offer $a, Offer $b): int => [$a->priceAgorot, $a->vendorId] <=> [$b->priceAgorot, $b->vendorId]);
@@ -32,8 +32,22 @@ final class PriceComparison
             vendorId: $offer->vendorId,
             vendorName: $offer->vendorName,
             unitPriceAgorot: $offer->priceAgorot,
-            extraCostAgorot: ($offer->priceAgorot - $product->best->priceAgorot) * $quantity,
+            extraCostAgorot: $offer->priceAgorot - $best->priceAgorot,
         ), array_slice($others, 0, $limit));
+    }
+
+    /**
+     * @param list<OfferAlternative> $perUnit
+     * @return list<OfferAlternative> the same vendors, with the extra cost of the whole line
+     */
+    public static function forQuantity(array $perUnit, int $quantity): array
+    {
+        return array_map(static fn(OfferAlternative $alternative): OfferAlternative => new OfferAlternative(
+            vendorId: $alternative->vendorId,
+            vendorName: $alternative->vendorName,
+            unitPriceAgorot: $alternative->unitPriceAgorot,
+            extraCostAgorot: $alternative->extraCostAgorot * $quantity,
+        ), $perUnit);
     }
 
     /**

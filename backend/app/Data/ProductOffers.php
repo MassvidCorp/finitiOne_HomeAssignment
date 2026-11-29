@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Data;
 
-/** What v1:product:{id} holds: the product, its active offers, and the winner chosen once. */
+/**
+ * What v2:product:{id} holds: the product, its winner and the comparison, computed once. Its size
+ * doesn't grow with the number of vendors.
+ */
 final readonly class ProductOffers
 {
     /**
-     * @param non-empty-list<Offer> $offers
+     * @param int $offerCount every active offer, including those not listed
+     * @param list<OfferAlternative> $alternatives the other vendors for one unit, cheapest first
      */
     public function __construct(
         public int $productId,
@@ -16,7 +20,8 @@ final readonly class ProductOffers
         public string $name,
         public int $categoryId,
         public string $categoryName,
-        public array $offers,
+        public int $offerCount,
         public Offer $best,
+        public array $alternatives,
     ) {}
 }

@@ -14,9 +14,10 @@ failing. Nothing is skipped silently.
 make lint           # pint --test, phpstan, eslint, tsc -b
 make test           # backend: Unit, Feature, Architecture against marketplace_test on SQL Server
 make test-frontend  # vitest run
+make ai-check       # the agents' guard works, and the map matches the code
 ```
 
-All three must exit 0. Keep the summary lines (tests, assertions, failures) for the report.
+All four must exit 0. Keep the summary lines (tests, assertions, failures) for the report.
 
 ## 2. The project-specific gates
 

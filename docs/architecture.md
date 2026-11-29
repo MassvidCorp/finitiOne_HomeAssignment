@@ -1,6 +1,7 @@
 # Architecture
 
-Status: **v1 design, 2026-11-27**. Requirements: `requirements.md`. Rationale for each
+Status: **matches the code as of 2026-11-29**. Visual version of §2, §3 and §8: `data-model.html`
+(open it in a browser). Requirements: `requirements.md`. Rationale for each
 non-obvious choice: `decisions.md`. The agent rules in `.claude/rules/` enforce this document.
 
 ---
@@ -14,7 +15,7 @@ non-obvious choice: `decisions.md`. The agent rules in `.claude/rules/` enforce 
  nginx (:8080) ──► php-fpm  (Laravel 13, PHP 8.3)
                      │
                      ├──► SQL Server 2022   source of truth: catalog, customers, rules, orders
-                     ├──► Redis 7           cache (offers, config, orders) + queue
+                     ├──► Redis 7           cache (products, config, orders) + sessions + queue
                      │
  queue worker  ◄─────┘  (same image)  NotifyVendorJob → storage/logs/laravel.log
 ```
@@ -32,11 +33,11 @@ Entry points that skip HTTP: Job → Service, Console command → Service
 
 ```
 categories 1──* products 1──* vendor_products *──1 vendors
-                                   │ (an "offer": one vendor's price for one product)
-customers                          │
-discount_rules (rule parameters)   │
-                                   ▼  snapshot at order time
-orders 1──* sub_orders (one per vendor) 1──* order_items 1──* order_item_discounts
+                   │               │ (an "offer": one vendor's price for one product)
+                   │1──* product_terms (search words)
+discount_rules (rule parameters)   ▼  snapshot at order time
+customers 1──* orders 1──* sub_orders (one per vendor) 1──* order_items 1──* order_item_discounts
+                                                                        1──* order_item_alternatives
 ```
 
 - An **offer** (`vendor_products`) is one vendor's price for one product.
@@ -44,6 +45,7 @@ orders 1──* sub_orders (one per vendor) 1──* order_items 1──* order_
 - A **sub-order** is the slice of an order fulfilled by one vendor. Exactly one per vendor in the order.
 - An **order item** is one product line, priced from the winning offer.
 - An **order item discount** is one discount rule applied to one line: the audit trail.
+- An **order item alternative** is another vendor's price for that item, as it was at order time.
 
 ---
 
@@ -51,7 +53,7 @@ orders 1──* sub_orders (one per vendor) 1──* order_items 1──* order_
 
 Conventions from `.claude/rules/sqlserver.md`: money is `bigint` agorot, percentages are `int`
 basis points, strings are `nvarchar(n)`, order-tree PKs are ULIDs (`nchar(26)`), catalog PKs are
-`bigint identity`, every FK column is indexed, deletes cascade only down the order tree.
+`bigint identity`, every FK column is indexed, and deletes cascade only down the order tree and from a product to its search words.
 "restrict" below means SQL Server's `NO ACTION` (`noActionOnDelete()`): the delete fails while a child row exists.
 
 ### 3.1 Catalog
@@ -96,8 +98,17 @@ basis points, strings are `nvarchar(n)`, order-tree PKs are ULIDs (`nchar(26)`),
 
 Indexes:
 - `UNIQUE (vendor_id, product_id)`: one offer per vendor per product.
-- `ix_vp_lookup (product_id, is_active) INCLUDE (vendor_id, price_agorot)`. This covers the offer
+- `ix_vp_lookup (product_id, is_active, price_agorot, vendor_id)`. Price-ordered, so it covers the offer
   read: one seek per product, no key lookups.
+
+**product_terms** (the search index)
+
+| column | type | notes |
+|---|---|---|
+| term | nvarchar(40) | PK part 1: a lower-case word of the name or SKU (`Helpers\SearchTerms`) |
+| product_id | bigint FK → products | PK part 2, cascade. Index `(product_id, term)` |
+
+Whoever writes a product writes its terms. Today that is only the seeder.
 
 ### 3.2 Customers and discount rules
 
@@ -142,11 +153,11 @@ untouched. Each rule class validates its own rows when compiling (§6.2).
 | Column | Type | Notes |
 |---|---|---|
 | id | nchar(26) ULID PK | also the public id in URLs: not enumerable |
-| customer_id | bigint FK → customers | restrict. Index `(customer_id, id)`: "my orders, newest first" is one seek (ULIDs sort by time) |
+| customer_id | bigint FK → customers | restrict. `ix_orders_customer (customer_id, id) INCLUDE (created_at, the four amounts)`: "my orders, newest first" and the lifetime totals never touch the table |
 | idempotency_key | nvarchar(64) | **NOT NULL, unique** |
-| request_fingerprint | char(64) | sha256 of the canonical cart (§7.3) |
+| request_fingerprint | nchar(64) | sha256 of the canonical cart (§7.3) |
 | status | nvarchar(20) | `placed` (enum `OrderStatus`) |
-| currency | char(3) | `ILS` |
+| currency | nchar(3) | `ILS` |
 | subtotal_agorot, discount_agorot, total_agorot | bigint | |
 | savings_agorot | bigint | Σ the items' savings, at order time (decision 28) |
 | created_at, updated_at | datetime2(3) | |
@@ -161,7 +172,7 @@ untouched. Each rule class validates its own rows when compiling (§6.2).
 | vendor_name | nvarchar(150) | snapshot, so reads never join vendors |
 | status | nvarchar(20) | `pending` → `notified` / `failed` (enum `SubOrderStatus`) |
 | subtotal_agorot, discount_agorot, total_agorot | bigint | |
-| notified_at | datetime2, null | |
+| notified_at | datetime2(3), null | |
 | created_at, updated_at | datetime2(3) | |
 
 `UNIQUE (order_id, vendor_id)`: one sub-order per vendor per order, enforced by the engine.
@@ -186,13 +197,13 @@ untouched. Each rule class validates its own rows when compiling (§6.2).
 |---|---|---|
 | id | bigint identity PK | nothing references it, so identity is fine for bulk insert |
 | order_item_id | nchar(26) FK → order_items | **cascade**; indexed |
-| discount_rule_id | bigint FK → discount_rules | restrict |
+| discount_rule_id | bigint FK → discount_rules | restrict; indexed |
 | rule_key | nvarchar(50) | snapshot |
 | label | nvarchar(100) | snapshot |
 | basis_points | int | snapshot |
 | amount_agorot | bigint | |
 | sequence | tinyint | application order, 1-based |
-| created_at | datetime2 | |
+| created_at | datetime2(3) | |
 
 **order_item_alternatives**: the price comparison the item was bought with (decision 29).
 
@@ -208,7 +219,8 @@ untouched. Each rule class validates its own rows when compiling (§6.2).
 | created_at | datetime2(3) | |
 
 Cascade audit: the only cascading chains are `orders → sub_orders → order_items →
-order_item_discounts` and `order_items → order_item_alternatives`. Every other FK is restrict,
+order_item_discounts`, `order_items → order_item_alternatives` and `products → product_terms`. No table
+is reached by two of them, and every other FK is restrict,
 so error 1785 can't occur.
 
 ### 3.4 Framework tables
@@ -225,7 +237,6 @@ Sanctum's `personal_access_tokens` isn't published: the SPA uses the session, no
 ```
 backend/app/
   Console/Commands/SetOfferPrice.php        offers:set-price {offer} {agorot} → OfferService::updatePrice
-  Console/Commands/WarmCatalog.php          catalog:warm → OfferService::warm() (runs on container start)
   Contracts/
     DiscountRuleInterface.php
     OfferSelectionStrategyInterface.php
@@ -238,6 +249,8 @@ backend/app/
     PricingLine.php                          rule input: line + offer + remaining amount
     AppliedDiscount.php, PricedLine.php, VendorGroup.php, Quote.php
     OrderView.php, SubOrderView.php, OrderItemView.php, PlacedOrder.php, SubOrderSnapshot.php
+    OrderDraft.php, OrderHistory.php, OrderSummary.php, OrderTotals.php
+    ProductPage.php, CategoryData.php
   Discounts/
     AbstractPercentageRule.php
     QuantityThresholdRule.php
@@ -249,15 +262,19 @@ backend/app/
     ProductUnavailable.php, CustomerNotFound.php, OrderNotFound.php,
     PriceChanged.php, IdempotencyKeyReused.php, TotalsMismatch.php, MisconfiguredDiscountRule.php,
     EmailTaken.php, InvalidCredentials.php, TooManyLoginAttempts.php
-  Helpers/Money.php, PriceComparison.php (other vendors + savings, pure)
+  Exceptions/Http/RequestRejected.php        the middleware's rejections (a DomainException)
+  Exceptions/ApiExceptionRenderer.php        turns every api/* error into the one envelope
+  Helpers/Money.php, PriceComparison.php (other vendors + savings), OrderBuilder.php (quote → order
+          rows and view), SearchTerms.php (text → search words). All pure
   Http/
-    Controllers/Api/ ProductController, CartQuoteController, OrderController, AuthController
+    Controllers/Api/ ProductController, CategoryController, CartQuoteController, CheckoutController
+                     (place), OrderController (read), AuthController
     Middleware/      AssignRequestId, EnsureJsonRequest, EnsureApiKey, RequireIdempotencyKey,
                      RequireCustomer, EnsureSession
     Requests/        CartRequest (abstract: line rules + toCart() with the session's customer),
                      QuoteCartRequest, PlaceOrderRequest, CustomerRequest (abstract: customerId()),
-                     ShowOrderRequest, ListOrdersRequest, Auth/RegisterRequest, Auth/LoginRequest
-    Resources/       ProductResource, CustomerResource, QuoteResource, OrderResource, OrderHistoryResource
+                     ShowOrderRequest, ListOrdersRequest, ListProductsRequest, Auth/RegisterRequest, Auth/LoginRequest
+    Resources/       ProductResource, ProductPageResource, CategoryResource, CustomerResource, QuoteResource, OrderResource, OrderHistoryResource
   Jobs/NotifyVendorJob.php
   Models/  Category, Vendor, Product, VendorProduct, Customer, DiscountRule,
            Order, SubOrder, OrderItem, OrderItemDiscount, OrderItemAlternative
@@ -266,13 +283,15 @@ backend/app/
   Pricing/LowestPriceStrategy.php
   Providers/AppServiceProvider.php, PricingServiceProvider.php
   Services/
-    OfferService.php              owns vendor_products and every key derived from it: offers per
-                                  product (cache + DB), the product list, warm-up, price updates
+    OfferService.php              owns vendor_products and v2:product:*: the best offers per product
+                                  (cache + DB) and price updates
+    CatalogService.php            browsing: pages, search, categories
     CustomerService.php           customer lookup (cached) and registration
     AuthService.php               sign-up, sign-in (throttled), sign-out on the session guard
     DiscountConfigService.php     loads + compiles discount_rules (cached)
     PricingService.php            cart → Quote (the engine)
-    OrderService.php              Quote → persisted order, idempotency, dispatch
+    OrderService.php              order writes: place (idempotent), dispatch, sub-order status
+    OrderReadService.php          order reads: one order (cached), the history
     VendorNotificationService.php job handler: notify + mark sub-order
 config/marketplace.php                 api_keys, cart limits, cache TTLs, comparison size, order page size, login throttle
 config/auth.php                   one guard (web, session) over the customers table
@@ -281,6 +300,9 @@ config/auth.php                   one guard (web, session) over the customers ta
 ### Service dependency graph (no cycles)
 
 ```
+OrderService ──► OrderReadService          (the order's cache entry)
+CatalogService ──► OfferService
+
 OrderService ──► PricingService ──► OfferService ──► LowestPriceStrategy (via interface)
      ▲                 ├──────────► CustomerService
      │                 ├──────────► DiscountConfigService ──► [tagged rules].compile()
@@ -296,20 +318,25 @@ AuthController ──► AuthService ──► CustomerService       (+ the web 
 has no cycle. Per-class detail (dependencies, callers, tables, cache keys, budgets):
 `.claude/context/dependency-map.md`.
 
-```
-```
-
 ---
 
 ## 5. API
 
 Headers, middleware order and the error envelope: `.claude/rules/api-contract.md`.
 
-### `GET /api/products`
+### `GET /api/categories`
+
+`[{ "id": 2, "name": "Books" }, …]`, by name.
+
+### `GET /api/products?category=&search=&cursor=`
+
+24 products per page, by id. All parameters are optional: `category` is an id, `cursor` is the
+previous page's `next_cursor`, and every word of `search` (up to 5) must start a word of the
+product's name or SKU ("wire mou" finds "Wireless Mouse").
 
 ```json
-[
-  {
+{
+  "products": [{
     "id": 1, "sku": "EL-MOUSE-01", "name": "Wireless Mouse",
     "category": { "id": 1, "name": "Electronics" },
     "offer_count": 4,
@@ -319,8 +346,9 @@ Headers, middleware order and the error envelope: `.claude/rules/api-contract.md
       { "vendor": { "id": 4, "name": "PrimeDeals" }, "unit_price_agorot": 9290, "extra_cost_agorot": 800 },
       { "vendor": { "id": 5, "name": "CityMarket" }, "unit_price_agorot": 9990, "extra_cost_agorot": 1500 }
     ]
-  }
-]
+  }],
+  "next_cursor": null
+}
 ```
 
 Products with no active offer aren't listed, because they can't be bought. `other_offers` is per
@@ -355,6 +383,8 @@ the previous page's `next_cursor` (the last order id).
   "summary": { "orders_count": 1, "spent_agorot": 41906, "discount_agorot": 5334, "savings_agorot": 2500 }
 }
 ```
+
+`summary` is `null` on later pages (`?cursor=`): the first page already has the totals.
 
 ### `POST /api/cart/quote`
 
@@ -505,8 +535,8 @@ PricingService::quote(Cart $cart, bool $authoritative): Quote
 
   foreach cart.lines as line                                            O(N)
       offer     ← catalog[line.productId].best                          O(1): the strategy
-                                                                        picked it when OfferService
-                                                                        built the entry, O(V) once
+                                                                        picked it among at most 4
+                                                                        candidates, once per entry
       subtotal  ← offer.price × line.quantity
       remaining ← subtotal
       foreach rules (sorted by priority once, in the constructor)       O(R)
@@ -518,7 +548,8 @@ PricingService::quote(Cart $cart, bool $authoritative): Quote
   return Quote(customer, pricedLines, groups, totals)
 ```
 
-Total cost: O(N·(V + R)) CPU, and zero or one DB queries.
+Total cost: O(N·R) CPU and one bulk cache read. On a cache miss, one query loads all the missing products,
+and the customer and the discount rules cost one query each.
 
 ### 6.4 Worked example (also the golden test)
 
@@ -527,9 +558,9 @@ of them is in this cart, and product 7's only offer is inactive, so it isn't lis
 
 | Product | Category | Offers (agorot) | Winner |
 |---|---|---|---|
-| 1 Wireless Mouse | Electronics | TechZone 8990 · **MegaStore 8490** | MegaStore |
-| 2 USB-C Cable | Electronics | **TechZone 2990** · MegaStore 2990 | TechZone (tie → lower vendor id) |
-| 3 Clean Code | Books | MegaStore 13900 · **BookNook 11900** | BookNook |
+| 1 Wireless Mouse | Electronics | **MegaStore 8490** · TechZone 8990 · PrimeDeals 9290 · CityMarket 9990 | MegaStore |
+| 2 USB-C Cable | Electronics | **TechZone 2990** · MegaStore 2990 · CityMarket 3290 · PrimeDeals 3490 | TechZone (tie → lower vendor id) |
+| 3 Clean Code | Books | **BookNook 11900** · PrimeDeals 12900 · MegaStore 13900 · CityMarket 14500 | BookNook |
 
 Rules: quantity ≥ 5 → 500 bp, quantity ≥ 10 → 1000 bp (all categories). Books → 1000 bp.
 Gold → 500 bp, Silver → 300 bp. Customer: Dana Levi (gold).
@@ -561,7 +592,7 @@ OrderService::place(Cart $cart, int $expectedTotal, string $key): PlacedOrder
 
  1. replay ← Cache::get("v1:idem:{key}")                          Redis, not DB
     if replay: fingerprint ≠ cart.fingerprint → IdempotencyKeyReused
-               else return PlacedOrder(view(replay.orderId), created: false)
+               else return PlacedOrder(OrderReadService::get(replay.orderId), created: false)
 
  2. quote ← PricingService::quote($cart, authoritative: true)     1 DB query (offers)
 
@@ -569,7 +600,7 @@ OrderService::place(Cart $cart, int $expectedTotal, string $key): PlacedOrder
         existing ← order by idempotency_key                       1 query, only on this path
         existing ? return replay  :  throw PriceChanged(quote)
 
- 4. rows ← build in memory: ULIDs for order, sub-orders, items; discount rows
+ 4. draft ← OrderBuilder::build (pure, in memory): ULIDs for order, sub-orders, items; discount rows
     and the price-comparison rows; savings snapshotted on orders and order_items
     assert the money invariants (rules/money.md) → TotalsMismatch on failure
 
@@ -581,7 +612,7 @@ OrderService::place(Cart $cart, int $expectedTotal, string $key): PlacedOrder
         INSERT order_item_alternatives (1 statement, A rows; skipped when A = 0)
         foreach sub-order: NotifyVendorJob::dispatch(SubOrderSnapshot)->afterCommit()
 
- 6. after commit: Cache::put("v2:order:{id}", view, 1 day)
+ 6. after commit: OrderReadService::remember(view)
                   Cache::put("v1:idem:{key}", {orderId, fingerprint}, 1 day)
     return PlacedOrder(view, created: true)
 
@@ -607,7 +638,8 @@ A discount row binds 8 parameters (an alternative row 7) and SQL Server allows 2
 statement, so both inserts are chunked at 250 rows. A cart's discount rows fit one statement up to 250 (for example 83
 lines that each get all three rules); a larger cart adds one insert per further 250 rows.
 
-Cold cache adds at most 2 (customer, config).
+Cold cache adds at most 2 (customer, config). In the browser, add 1: Sanctum's session check loads the
+customer by primary key (decision 44), so a warm order costs 7.
 
 ### 7.3 Fingerprint
 
@@ -625,11 +657,20 @@ log line needs no query. `VendorNotificationService::notify()`:
    `Log::info('vendor.notified', [...])` to `storage/logs/laravel.log`.
 2. `OrderService::markSubOrder($snapshot, SubOrderStatus::Notified)`, which runs
    `UPDATE sub_orders SET status = 'notified', notified_at = now() WHERE id = ? AND status = 'pending'`
-   and then `Cache::forget("v2:order:{orderId}")`. One query. The status guard makes a retried
-   job idempotent. `OrderService` owns `sub_orders` and `v2:order:*`, so it makes both writes.
+   and then `OrderReadService::forget($orderId)`. One query. The status guard makes a retried
+   job idempotent. `OrderService` is the only writer of `sub_orders`; `OrderReadService` owns the cached view.
 
 The job's `failed()` hook calls `VendorNotificationService::markFailed()`, which calls
 `OrderService::markSubOrder($snapshot, SubOrderStatus::Failed)`.
+
+**Delivery guarantee, and its limit.** A rolled-back order never queues a job. A queued job can run more
+than once: if the worker stops after writing the log line but before updating the status, the retry logs
+it again. Real vendor emails would need a deduplication key, such as the sub-order id.
+
+**Known limit:** the order is saved before its jobs are queued. If Redis fails between those two
+steps, the order exists, its sub-orders stay `pending`, and the API returns a 500. This was reproduced on
+2026-11-29 by making only the queue connection fail. A retry with the same key then returned the saved
+order and queued nothing. The usual fix is a transactional outbox (decisions.md → "Considered, not built").
 
 ---
 
@@ -637,11 +678,12 @@ The job's `failed()` hook calls `VendorNotificationService::markFailed()`, which
 
 | Key | Value | TTL | Written by | Invalidated by |
 |---|---|---|---|---|
-| `v1:product:{id}` | `ProductOffers` (product + all active offers + precomputed winner) | 1 day | `OfferService::warm` (all products), `OfferService::forProducts` (bulk put of misses) | **rebuilt** (put, not forget) by `OfferService::updatePrice` |
-| `v1:catalog` | product list with best offers | 1 day | `OfferService::warm` | rebuilt by `OfferService::updatePrice` |
-| `v1:customer:{id}` | `CustomerData` | 10 min | `CustomerService` | `CustomerService` on tier change |
-| `v1:discounts` | compiled rule maps | 1 h | `DiscountConfigService` | `DiscountConfigService` on write |
-| `v2:order:{id}` | `OrderView` (v2: savings + alternatives) | 1 day | `OrderService` (after commit) | `OrderService::markSubOrder` (called by `VendorNotificationService`) |
+| `v2:product:{id}` | `ProductOffers` (product, offer count, winner, up to 3 alternatives: a fixed size for any number of vendors) | 1 day | `OfferService::forProducts` (bulk put of misses) | **rebuilt** by `OfferService::updatePrice` |
+| `v1:first-page:{category\|all}` | product ids of a landing page, never prices | 60 s | `CatalogService` (non-empty pages only) | expiry |
+| `v1:categories` | `list<CategoryData>` | 1 h | `CatalogService` | expiry |
+| `v1:customer:{id}` | `CustomerData` | 10 min | `CustomerService` | expiry (nothing edits a customer at runtime) |
+| `v1:discounts` | compiled rule maps | 1 h | `DiscountConfigService` | expiry (nothing edits rules at runtime) |
+| `v2:order:{id}` | `OrderView` (v2: savings + alternatives) | 1 day | `OrderReadService` (`remember` after commit, or a cold read) | `OrderReadService::forget`, called by `OrderService::markSubOrder` |
 | `v1:idem:{key}` | `{orderId, fingerprint}` | 1 day | `OrderService` (after commit) | expiry |
 | `login:{sha256(email\|ip)}` | failed sign-ins | 60 s | `AuthService` (`RateLimiter`) | cleared on a successful sign-in |
 | sessions (Redis DB 2) | customer id, CSRF token | 2 h idle | the session store | regenerated on sign-in/up, invalidated on sign-out |
@@ -649,12 +691,11 @@ The job's `failed()` hook calls `VendorNotificationService::markFailed()`, which
 - **Precompute per item, never per list.** A product's cheapest vendor doesn't depend on the
   rest of the cart (no per-vendor shipping, no bundles), so the cheapest cart is the cheapest
   choice per item. One entry per product serves every cart. Per-cart keys would almost never hit.
-- **Always warm.** `catalog:warm` builds every `v1:product:*` entry plus `v1:catalog` in one query
-  at container start. A price change rebuilds the affected key in place, so the cache is never
-  cold after a write and a quote costs zero DB queries.
-- **Cache per entity and compose per request.** A cart reads its `v1:product:*` keys in one bulk
-  call and queries only the misses, in one `whereIn`. A catalog page view warms every product key,
-  so a quote right after browsing costs zero queries.
+- **Filled on first read, rebuilt on write.** A miss costs one query for all missing products. Nothing
+  loads the whole catalog: startup and memory don't depend on its size (decision 39).
+- **Cache per entity and compose per request.** A cart reads its `v2:product:*` keys in one bulk
+  call and queries only the misses, in one `whereIn`. Viewing a catalog page fills its products'
+  keys, so quoting what you just browsed needs no offer query.
 - **Write-through invalidation is the correctness mechanism; the TTL is the safety net.**
 - **The order path reads offers from SQL Server, never the cache** (`fresh: true`), so a charged
   price is always the stored price.
@@ -666,11 +707,12 @@ The job's `failed()` hook calls `VendorNotificationService::markFailed()`, which
 ```
 frontend/src/
   main.tsx, App.tsx (QueryClientProvider, CartProvider, router), routes.tsx
-  api/        client.ts · types.ts · endpoints.ts
+  api/        client.ts · types.ts · endpoints.ts · queryClient.ts (the one retry policy)
   features/
     auth/      useMe, useAuthActions, RequireAuth, LoginPage, RegisterPage, AuthLayout, Field, UserMenu
-    catalog/   CatalogPage, ProductCard, useProducts
-    cart/      cartReducer.ts, CartContext.ts (useCart), CartProvider.tsx, CartPanel.tsx, useQuote.ts
+    catalog/   CatalogPage, ProductCard, useCatalogFilters (URL), useProducts (pages), useCategories
+    cart/      cartReducer.ts, CartContext.ts (useCart), CartProvider.tsx, CartPanel.tsx,
+               useCartRequest.ts, useQuote.ts
     checkout/  ReviewPage, usePlaceOrder.ts
     orders/    MyOrdersPage, useMyOrders.ts, OrderDonePage, OrderPage, SubOrderCard, useOrder.ts
   components/  Money, Totals, DiscountList, PriceCompare, SavingsNote, Spinner, ErrorBanner, EmptyState,
@@ -680,7 +722,7 @@ frontend/src/
 
 | Route | Screen | Data |
 |---|---|---|
-| `/` | catalog grid (each product can open its vendor comparison) + cart panel showing the live quote: chosen vendor, unit price, discounts and savings per line | `useProducts`, `useQuote(debounced cart)` |
+| `/` | catalog grid, filtered and paged by the server (each product can open its vendor comparison) + cart panel showing the live quote: chosen vendor, unit price, discounts and savings per line | `useCatalogFilters` (`?category=&search=`), `useProducts(filter)`, `useCategories`, `useQuote(debounced cart)` |
 | `/review` | the quote grouped by vendor (the sub-order preview), each item's comparison, totals, savings, Submit (a guest gets "Sign in to place your order") | `useQuote`, `usePlaceOrder`, `useMe` |
 | `/login`, `/register` | sign in (with one-click demo accounts) / create an account; both return to `?next=` | `useLogin`, `useRegister` |
 | `/account/orders` 🔒 | lifetime totals (orders, spent, discounts, saved) and every order, newest first, "show older" paging | `useMyOrders` |
@@ -705,38 +747,39 @@ frontend/src/
 ```
 compose.yaml
   sqlserver   mcr.microsoft.com/mssql/server:2022-latest   :1433   volume mssql-data   healthcheck sqlcmd
-  db-init     same image, one-shot: docker/sqlserver/init.sql
+  db-init     docker/sqlserver, one-shot: init.sql
               (CREATE DATABASE marketplace, marketplace_test; READ_COMMITTED_SNAPSHOT ON)
   redis       redis:7-alpine                                        healthcheck redis-cli ping
   app         build docker/php (php:8.3-fpm-bookworm + msodbcsql18 + sqlsrv/pdo_sqlsrv 5.13 + redis + pcntl + opcache)
-              volume ./backend → /var/www       depends: db-init completed, redis healthy
+              code and packages baked in, app key generated at build; volume app-logs → storage/logs
+              depends: setup completed
+  setup       same image as app, one-shot: migrate, seed an empty database
+              depends: db-init completed, redis healthy
   queue       same image as app: php artisan queue:work redis --sleep=1
-  nginx       nginx:1.27-alpine                                 :8080 → app:9000
-  frontend    node:24-alpine: npm run dev -- --host             :5173   proxy /api → nginx
+  nginx       docker/nginx                                      :8080 → app:9000
+  frontend    docker/frontend (node:24-alpine): npm run dev -- --host             :5173   proxy /api → nginx
+
+compose.dev.yaml   live editing: mounts ./backend and ./frontend over the baked code (used by the Makefile)
 ```
 
 Layout:
 
 ```
-/                     compose.yaml · Makefile · .env.example · README.md
+/                     compose.yaml · compose.dev.yaml · Makefile · .env.example (optional) · README.md
 /backend              Laravel 13 app
 /frontend             Vite + React app
-/docker               php/Dockerfile · php/php.ini · nginx/default.conf · sqlserver/init.sql
-/docs                 requirements.md · architecture.md · decisions.md
-/.claude              rules · references · skills
+/docker               php/Dockerfile · php/php.ini · nginx/ · frontend/Dockerfile · sqlserver/
+/docs                 requirements.md · architecture.md · decisions.md · how-it-was-built.md · data-model.html
+/.claude              context · rules · references · skills · agents · hooks · tools · runs
 ```
 
-Scaffolding happens inside containers:
-`docker compose run --rm app composer create-project laravel/laravel .` and
-`docker compose run --rm frontend npm create vite@latest . -- --template react-ts`.
-
-`make up` · `make fresh` · `make test` · `make lint` · `make logs-vendor`
+Run: `docker compose up -d --build --wait`. Develop: `make install` · `make up` · `make fresh` · `make test` · `make lint` · `make logs-vendor`
 
 ---
 
 ## 11. Test plan
 
-Backend: `make test` (175 tests on SQL Server `marketplace_test`). Frontend: `make test-frontend` (30).
+Backend: `make test` (202 tests on SQL Server `marketplace_test`). Frontend: `make test-frontend` (50).
 
 | File | Proves |
 |---|---|
@@ -756,13 +799,16 @@ Backend: `make test` (175 tests on SQL Server `marketplace_test`). Frontend: `ma
 | `Feature/Api/QueueTest` | one job per sub-order with its snapshot; a failed insert rolls back and pushes nothing; jobs wait for the outermost commit (on the real sync driver, since `Queue::fake` ignores `afterCommit`) |
 | `Feature/Jobs/NotifyVendorJobTest` | the log line and its context; notified in one query; a retry is a no-op; exhausted retries → failed |
 | `Feature/Api/AuthTest` | register (hashed, signed in, standard tier); duplicate email any case; field errors; demo login; one message for wrong credentials; lockout after 5; sign-out; `me` as guest; no session → 400; API key still first; customer routes → 401 |
-| `Feature/Api/OrderHistoryTest` | another customer's order → 404; the comparison survives a price change; newest first, cursor paging, lifetime totals; status rollup; 4 queries for 1 order or 10 |
+| `Feature/Api/OrderHistoryTest` | another customer's order → 404; the comparison survives a price change; newest first, cursor paging, lifetime totals; status rollup; 4 queries for 1 order or 10, 3 on later pages |
 | `Feature/Api/MiddlewareTest` | 401 / 406 / 415 / 400; request ids, also on a 404; 429 in the envelope; no details leak with debug off |
 | `Feature/Api/ReadQueryBudgetTest`, `OrderQueryBudgetTest` | every budget in `rules/performance.md`, with 1 line and 50 |
-| `Feature/Console/CommandsTest` | `catalog:warm`, `offers:set-price` and its refusal |
+| `Feature/Api/SessionQueryBudgetTest` | signed-in budgets with a real session: one query more than the route's own |
+| `Feature/Console/CommandsTest` | `offers:set-price` and its refusal |
+| `Unit/Helpers/OrderBuilderTest`, `PriceComparisonTest` | linked rows per vendor, totals that don't reconcile are refused; the comparison's order, limit and scaling |
 | `Architecture/*` | layer edges, the service graph, strict types, routes + middleware order, container wiring |
 | frontend `cartReducer.test.ts` | quantities stay whole and in 1–999; sorted request lines |
-| frontend `CatalogPage.test.tsx` | catalog and cart render the quote; a click burst sends one request; error states |
+| frontend `CatalogPage.test.tsx` | catalog and cart render the quote; a click burst sends one request; filters live in the URL (opening a link, back/forward, invalid values, typing); loading and error states |
+| frontend `apiCalls.test.tsx` | no repeated API calls: cart → review reuses the quote, a finished order isn't refetched; the retry policy |
 | frontend `ReviewPage.test.tsx` | vendor preview; PRICE_CHANGED → new total → confirm with the same idempotency key; submit error keeps the cart |
 | frontend `OrderPage.test.tsx` | polls pending → notified; a 404 shows an error |
 | frontend `OrderDonePage.test.tsx` | the confirmation shows the order number and leads back to the catalog |

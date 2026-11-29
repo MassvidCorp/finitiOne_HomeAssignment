@@ -17,21 +17,12 @@ final class CommandsTest extends TestCase
 
     protected bool $seed = true;
 
-    public function test_catalog_warm_fills_every_product_entry_and_the_list(): void
-    {
-        $this->command('catalog:warm')->expectsOutput('Warmed 6 products.')->assertSuccessful();
-
-        $this->assertCount(6, (array) Cache::get('v1:catalog'));
-        $this->assertInstanceOf(ProductOffers::class, Cache::get('v1:product:6'));
-    }
-
     public function test_set_price_changes_the_offer_and_the_cached_winner(): void
     {
-        $this->command('catalog:warm')->assertSuccessful();
 
         $this->command('offers:set-price', ['offer' => 1, 'agorot' => 8_000])->expectsOutput('Price updated.')->assertSuccessful();
 
-        $mouse = Cache::get('v1:product:1');
+        $mouse = Cache::get('v2:product:1');
         $this->assertInstanceOf(ProductOffers::class, $mouse);
         $this->assertSame([1, 8_000], [$mouse->best->vendorId, $mouse->best->priceAgorot]);
     }

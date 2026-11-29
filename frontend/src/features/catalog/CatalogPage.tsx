@@ -1,27 +1,20 @@
-import { useState } from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Icon } from '../../components/Icon';
 import { CartPanel } from '../cart/CartPanel';
 import { ProductCard, ProductCardSkeleton } from './ProductCard';
+import { MAX_SEARCH_LENGTH, useCatalogFilters } from './useCatalogFilters';
+import { useCategories } from './useCategories';
 import { useProducts } from './useProducts';
-
-const ALL = 'all';
 
 /** The product grid beside the cart panel with the live quote. */
 export function CatalogPage() {
-  const products = useProducts();
-  const [category, setCategory] = useState<string>(ALL);
-  const [search, setSearch] = useState('');
+  const { filter, searchText, setCategory, setSearchText, clear } = useCatalogFilters();
+  const categories = useCategories();
+  const products = useProducts(filter);
 
-  const all = products.data ?? [];
-  const categories = [...new Map(all.map((p) => [String(p.category.id), p.category.name])).entries()];
-  const term = search.trim().toLowerCase();
-  const visible = all.filter(
-    (p) =>
-      (category === ALL || String(p.category.id) === category) &&
-      (term === '' || p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term)),
-  );
+  const visible = products.data?.pages.flatMap((page) => page.products) ?? [];
+  const isFiltered = filter.categoryId !== null || filter.search !== '';
 
   return (
     <div className="layout">
@@ -35,34 +28,32 @@ export function CatalogPage() {
           </p>
         </header>
 
-        {products.isSuccess && all.length > 0 && (
-          <div className="toolbar">
-            <div className="segmented" role="group" aria-label="Filter by category">
-              <SegmentButton active={category === ALL} onClick={() => { setCategory(ALL); }} label="All" count={all.length} />
-              {categories.map(([id, name]) => (
-                <SegmentButton
-                  key={id}
-                  active={category === id}
-                  onClick={() => { setCategory(id); }}
-                  label={name}
-                  count={all.filter((p) => String(p.category.id) === id).length}
-                />
-              ))}
-            </div>
-            <label className="search">
-              <Icon name="search" size={16} />
-              <input
-                type="search"
-                placeholder="Search products or SKU"
-                aria-label="Search products"
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); }}
-              />
-            </label>
-          </div>
-        )}
+        <div className="toolbar">
+          <select
+            className="select"
+            aria-label="Filter by category"
+            value={filter.categoryId ?? ''}
+            onChange={(e) => { setCategory(e.target.value === '' ? null : Number(e.target.value)); }}
+          >
+            <option value="">All categories</option>
+            {categories.data?.map((category) => (
+              <option key={category.id} value={category.id}>{category.name}</option>
+            ))}
+          </select>
+          <label className="search">
+            <Icon name="search" size={16} />
+            <input
+              type="search"
+              placeholder="Search products or SKU"
+              aria-label="Search products"
+              maxLength={MAX_SEARCH_LENGTH}
+              value={searchText}
+              onChange={(e) => { setSearchText(e.target.value); }}
+            />
+          </label>
+        </div>
 
-        {products.isPending ? (
+        {products.isPending || (products.isPlaceholderData && visible.length === 0) ? (
           <div className="grid" role="status" aria-label="Loading products…">
             {[0, 1, 2, 3, 4, 5].map((i) => (
               <ProductCardSkeleton key={i} />
@@ -70,32 +61,30 @@ export function CatalogPage() {
           </div>
         ) : products.isError ? (
           <ErrorBanner error={products.error} onRetry={() => void products.refetch()} />
-        ) : all.length === 0 ? (
+        ) : visible.length === 0 && !isFiltered ? (
           <EmptyState title="No products are available right now." />
         ) : visible.length === 0 ? (
           <EmptyState title="No products match your filters." icon="search">
-            <button type="button" className="button button--ghost button--sm" onClick={() => { setCategory(ALL); setSearch(''); }}>
+            <button type="button" className="button button--ghost button--sm" onClick={clear}>
               Clear filters
             </button>
           </EmptyState>
         ) : (
-          <div className="grid">
+          <div className={products.isPlaceholderData ? 'grid is-updating' : 'grid'} aria-busy={products.isPlaceholderData}>
             {visible.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}
           </div>
         )}
+        {products.hasNextPage && !products.isPlaceholderData && (
+          <div className="catalog__more">
+            <button type="button" className="button button--secondary" disabled={products.isFetchingNextPage} onClick={() => void products.fetchNextPage()}>
+              {products.isFetchingNextPage ? 'Loading…' : 'Show more products'}
+            </button>
+          </div>
+        )}
       </section>
       <CartPanel />
     </div>
-  );
-}
-
-function SegmentButton({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
-  return (
-    <button type="button" className="segmented__item" aria-pressed={active} onClick={onClick}>
-      {label}
-      <span className="segmented__count">{count}</span>
-    </button>
   );
 }

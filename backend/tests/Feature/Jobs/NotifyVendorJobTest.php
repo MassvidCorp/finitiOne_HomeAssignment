@@ -8,6 +8,7 @@ use App\Data\Cart;
 use App\Data\CartLine;
 use App\Data\SubOrderSnapshot;
 use App\Jobs\NotifyVendorJob;
+use App\Services\OrderReadService;
 use App\Services\OrderService;
 use App\Services\VendorNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -46,11 +47,11 @@ final class NotifyVendorJobTest extends TestCase
     public function test_the_order_reads_back_notified_after_the_job(): void
     {
         $snapshot = $this->placeOneVendorOrder();
-        app(OrderService::class)->find($snapshot->orderId, 1); // cache it as pending
+        app(OrderReadService::class)->find($snapshot->orderId, 1); // cache it as pending
 
         $this->runJob($snapshot);
 
-        $this->assertSame('notified', app(OrderService::class)->find($snapshot->orderId, 1)->subOrders[0]->status->value);
+        $this->assertSame('notified', app(OrderReadService::class)->find($snapshot->orderId, 1)->subOrders[0]->status->value);
     }
 
     public function test_a_retried_job_does_not_change_an_already_notified_sub_order(): void

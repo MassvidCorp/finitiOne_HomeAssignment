@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Pricing;
 
+use App\Data\OfferAlternative;
 use App\Data\ProductOffers;
 use App\Services\OfferService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,22 +21,26 @@ final class OfferServiceTest extends TestCase
 
     protected bool $seed = true;
 
-    public function test_warm_builds_every_buyable_product_in_one_query(): void
+    public function test_each_product_is_built_once_with_its_winner(): void
     {
-        $count = $this->assertQueryCount(1, static fn(): int => app(OfferService::class)->warm());
+        $products = app(OfferService::class)->forProducts([1, 2, 3, 7]);
 
-        $this->assertSame(6, $count); // product 7's only offer is inactive
-        $this->assertSame([1, 2, 3, 4, 5, 6], array_map(static fn(ProductOffers $p): int => $p->productId, app(OfferService::class)->catalog()));
-        $this->assertInstanceOf(ProductOffers::class, Cache::get('v1:product:1'));
-        $this->assertNull(Cache::get('v1:product:7'));
+        // Product 7's only offer is inactive.
+        $this->assertSame([1 => 2, 2 => 3, 3 => 6], array_map(static fn(ProductOffers $p): int => $p->best->vendorProductId, $products));
+        $this->assertInstanceOf(ProductOffers::class, Cache::get('v2:product:1'));
+        $this->assertNull(Cache::get('v2:product:7'));
     }
 
-    public function test_the_winner_is_chosen_once_when_the_entry_is_built(): void
+    public function test_a_product_sold_by_many_vendors_counts_them_all_but_keeps_only_the_cheapest_four(): void
     {
-        $products = app(OfferService::class)->forProducts([1, 2, 3]);
+        $now = now();
+        $vendorIds = array_map(static fn(int $i): int => DB::table('vendors')->insertGetId(['name' => "Vendor {$i}", 'email' => "v{$i}@example.test", 'created_at' => $now, 'updated_at' => $now]), range(1, 40));
+        DB::table('vendor_products')->insert(array_map(static fn(int $vendorId): array => ['vendor_id' => $vendorId, 'product_id' => 1, 'price_agorot' => 20_000, 'created_at' => $now, 'updated_at' => $now], $vendorIds));
 
-        $this->assertSame([1 => 2, 2 => 3, 3 => 6], array_map(static fn(ProductOffers $p): int => $p->best->vendorProductId, $products));
-        $this->assertCount(4, $products[1]->offers);
+        $mouse = app(OfferService::class)->forProducts([1])[1];
+
+        $this->assertSame([44, 2], [$mouse->offerCount, $mouse->best->vendorId]);
+        $this->assertSame([1, 4, 5], array_map(static fn(OfferAlternative $a): int => $a->vendorId, $mouse->alternatives));
     }
 
     public function test_cache_misses_cost_one_query_and_are_then_served_from_the_cache(): void
@@ -47,19 +52,16 @@ final class OfferServiceTest extends TestCase
         $this->assertQueryCount(1, static fn() => $offers->forProducts([1, 2, 3], fresh: true));
     }
 
-    public function test_a_price_change_rebuilds_the_product_and_catalog_entries_in_place(): void
+    public function test_a_price_change_rebuilds_the_product_entry_in_place(): void
     {
         $offers = app(OfferService::class);
-        $offers->warm();
+        $offers->forProducts([1]);
 
         // TechZone's mouse drops below MegaStore's 8490, so the winner changes.
         $this->assertQueryCount(2, static fn() => $offers->updatePrice(1, 8_000));
 
         $this->assertSame('8000', DB::table('vendor_products')->where('id', 1)->value('price_agorot'));
         $this->assertSame(1, $this->assertQueryCount(0, static fn() => $offers->forProducts([1]))[1]->best->vendorProductId);
-        $mouse = array_values(array_filter($offers->catalog(), static fn(ProductOffers $p): bool => $p->productId === 1))[0];
-        $this->assertSame(8_000, $mouse->best->priceAgorot);
-        $this->assertCount(6, $offers->catalog());
     }
 
     public function test_an_unknown_offer_or_a_non_positive_price_is_rejected(): void

@@ -24,9 +24,10 @@ return new class extends Migration {
         });
 
         DB::statement('ALTER TABLE vendor_products ADD CONSTRAINT ck_vp_price_positive CHECK (price_agorot > 0)');
-        // The offer read: one covered seek per product, no key lookups. Also the index for product_id.
+        // A product's active offers, already cheapest first: a covered seek with no sort, however many
+        // vendors sell it. Also the index for product_id.
         // The flag is a key column, not a filter: a filtered index can't match a bound parameter.
-        DB::statement('CREATE INDEX ix_vp_lookup ON vendor_products (product_id, is_active) INCLUDE (vendor_id, price_agorot)');
+        DB::statement('CREATE INDEX ix_vp_lookup ON vendor_products (product_id, is_active, price_agorot, vendor_id)');
     }
 
     public function down(): void

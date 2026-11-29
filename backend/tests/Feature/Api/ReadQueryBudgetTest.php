@@ -8,6 +8,7 @@ use App\Services\OfferService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\AssertsQueryCount;
 
 /** rules/performance.md §1 for the read endpoints: budgets hold for 1 line and for 50. */
@@ -15,10 +16,27 @@ final class ReadQueryBudgetTest extends ApiTestCase
 {
     use AssertsQueryCount;
 
-    public function test_products_cost_nothing_warm_and_one_query_cold(): void
+    /** The same budget for a small catalog and for several pages of one, on the first page and a later one. */
+    #[TestWith([0])]
+    #[TestWith([60])]
+    public function test_a_catalog_page_costs_two_queries_cold_and_at_most_one_warm(int $extraProducts): void
     {
-        $this->assertQueryCount(1, fn() => $this->apiGet('/api/products')->assertOk());
-        $this->assertQueryCount(0, fn() => $this->apiGet('/api/products')->assertOk());
+        $this->addProducts($extraProducts);
+        $first = '/api/products';
+        $later = '/api/products?cursor=3';
+        $search = '/api/products?search=mouse';
+
+        $this->assertQueryCount(2, fn() => $this->apiGet($first)->assertOk());
+        $this->assertQueryCount(0, fn() => $this->apiGet($first)->assertOk());
+        $this->apiGet($later)->assertOk();
+        $this->assertQueryCount(1, fn() => $this->apiGet($later)->assertOk());
+        $this->assertQueryCount(1, fn() => $this->apiGet($search)->assertOk()->assertJsonCount(1, 'products'));
+    }
+
+    public function test_categories_cost_one_query_cold_and_nothing_warm(): void
+    {
+        $this->assertQueryCount(1, fn() => $this->apiGet('/api/categories')->assertOk());
+        $this->assertQueryCount(0, fn() => $this->apiGet('/api/categories')->assertOk());
     }
 
     /** @return array<string, array{int}> */
@@ -31,9 +49,9 @@ final class ReadQueryBudgetTest extends ApiTestCase
     public function test_a_quote_costs_nothing_warm_and_at_most_two_queries_cold(int $lines): void
     {
         $cart = $this->cartOf($lines);
-        app(OfferService::class)->warm();
+        app(OfferService::class)->forProducts(array_column($cart['lines'], 'product_id'));
 
-        // Cold customer and discount keys (the catalog is always warm): one query each.
+        // Cold customer and discount keys (the products are warm): one query each.
         $this->assertQueryCount(2, fn() => $this->apiPost('/api/cart/quote', $cart)->assertOk());
         $this->assertQueryCount(0, fn() => $this->apiPost('/api/cart/quote', $cart)->assertOk());
     }
@@ -59,7 +77,7 @@ final class ReadQueryBudgetTest extends ApiTestCase
     private function addProducts(int $count): void
     {
         $now = now();
-        foreach (range(1, $count) as $i) {
+        for ($i = 1; $i <= $count; $i++) {
             $productId = DB::table('products')->insertGetId(['category_id' => 1 + $i % 2, 'sku' => "BUDGET-{$i}", 'name' => "Budget item {$i}", 'created_at' => $now, 'updated_at' => $now]);
             DB::table('vendor_products')->insert([
                 ['vendor_id' => 1, 'product_id' => $productId, 'price_agorot' => 1_000 + $i, 'is_active' => true, 'created_at' => $now, 'updated_at' => $now],

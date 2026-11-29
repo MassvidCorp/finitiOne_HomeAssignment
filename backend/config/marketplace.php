@@ -17,6 +17,10 @@ return [
 
     'currency' => 'ILS',
 
+    'catalog' => [
+        'page_size' => 24,
+    ],
+
     // How many other vendors an item's price comparison lists (quote and order).
     'comparison' => [
         'max_alternatives' => 3,
@@ -32,10 +36,12 @@ return [
         'decay_seconds' => 60,
     ],
 
-    // Seconds. Write-through rebuilds keep entries correct; the TTL is only a safety net.
+    // Seconds. Prices are rebuilt on write, so their TTL is only a safety net. first_page holds
+    // product ids only: a new product can take that long to appear on a landing page.
     'cache_ttl' => [
         'product' => 86_400,
-        'catalog' => 86_400,
+        'categories' => 3_600,
+        'first_page' => 60,
         'customer' => 600,
         'discounts' => 3_600,
         'order' => 86_400,

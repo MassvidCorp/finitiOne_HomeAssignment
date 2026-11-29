@@ -1,31 +1,32 @@
+# The whole app from a clone, on any OS: docker compose up -d --build --wait
+# No source is mounted and no .env is needed. compose.dev.yaml adds live-editing mounts.
 name: marketplace
 
 x-php: &php
   build:
-    context: docker/php
+    context: .
+    dockerfile: docker/php/Dockerfile
     args:
       UID: ${UID:-1000}
       GID: ${GID:-1000}
   image: marketplace-php:8.3
   volumes:
-    - ./backend:/var/www
+    - app-logs:/var/www/storage/logs # app and queue write the same laravel.log
   environment:
     DB_CONNECTION: sqlsrv
     DB_HOST: sqlserver
     DB_PORT: 1433
     DB_DATABASE: marketplace
     DB_USERNAME: sa
-    DB_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
+    DB_PASSWORD: ${DB_SA_PASSWORD:-Local_Dev_Passw0rd}
     DB_ENCRYPT: "yes"
     DB_TRUST_SERVER_CERTIFICATE: "true"
     REDIS_HOST: redis
     REDIS_PORT: 6379
-    API_KEYS: ${API_KEY:?set API_KEY in .env}
+    API_KEYS: ${API_KEY:-local-spa-key}
   depends_on:
-    db-init:
+    setup:
       condition: service_completed_successfully
-    redis:
-      condition: service_healthy
 
 services:
   sqlserver:
@@ -34,7 +35,7 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Developer
-      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
+      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:-Local_Dev_Passw0rd}
     ports:
       - "127.0.0.1:1433:1433"
     volumes:
@@ -43,17 +44,17 @@ services:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q 'SELECT 1' > /dev/null"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 60 # SQL Server starts slowly under emulation
       start_period: 30s
 
   # One-shot: creates both databases. SQL Server has no "create database from env" option.
   db-init:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    build:
+      context: .
+      dockerfile: docker/sqlserver/Dockerfile
     platform: linux/amd64 # the only image Microsoft ships; Apple Silicon runs it under emulation
     environment:
-      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:?set DB_SA_PASSWORD in .env}
-    volumes:
-      - ./docker/sqlserver/init.sql:/init/init.sql:ro
+      MSSQL_SA_PASSWORD: ${DB_SA_PASSWORD:-Local_Dev_Passw0rd}
     entrypoint: ["/bin/bash", "-c", "/opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -i /init/init.sql"]
     depends_on:
       sqlserver:
@@ -68,11 +69,19 @@ services:
       timeout: 3s
       retries: 10
 
+  # One-shot: schema and demo data (first run only). Safe to re-run.
+  setup:
+    <<: *php
+    command: ["php", "artisan", "migrate", "--seed", "--force", "--no-interaction"]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: "no"
+
   app:
     <<: *php
-    # Warm the catalog cache before serving, so the first quote never falls through to SQL Server.
-    # A fresh volume has no schema yet: then it says so and php-fpm starts anyway (run `make fresh`).
-    command: ["sh", "-c", "php artisan catalog:warm --no-interaction || echo 'catalog:warm skipped: run make fresh'; exec php-fpm"]
     healthcheck:
       test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
       interval: 5s
@@ -85,31 +94,33 @@ services:
     restart: unless-stopped
 
   nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: docker/nginx/Dockerfile
     ports:
       - "8080:80"
-    volumes:
-      - ./backend:/var/www:ro
-      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       app:
         condition: service_healthy
 
   frontend:
-    image: node:24-alpine
-    working_dir: /app
-    user: node
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
     ports:
       - "5173:5173"
-    volumes:
-      - ./frontend:/app
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     environment:
       API_PROXY_TARGET: http://nginx
       VITE_API_URL: /api
-      VITE_API_KEY: ${API_KEY:?set API_KEY in .env}
+      VITE_API_KEY: ${API_KEY:-local-spa-key}
     depends_on:
       - nginx
 
 volumes:
+  app-logs:
   mssql-data:

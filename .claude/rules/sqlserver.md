@@ -33,10 +33,10 @@ pdo_sqlsrv returns **every column as a string**: `bigint`, `int` and `bit` alike
 
 SQL Server rejects a schema where two cascade paths reach the same table (error 1785).
 
-- Cascade deletes **only down the order tree**: `orders → sub_orders → order_items →
-  order_item_discounts`.
-- Every FK into the catalog (`vendor_id`, `product_id`, `vendor_product_id`, `customer_id`,
-  `category_id`) is `->noActionOnDelete()`. Order history must survive catalog changes anyway.
+- Cascade deletes **only to rows their parent owns**: down the order tree (`orders → sub_orders →
+  order_items → order_item_discounts` and `order_item_alternatives`), and `products → product_terms`.
+- Every other FK (`vendor_id`, `product_id`, `vendor_product_id`, `customer_id`,
+  `category_id`, `discount_rule_id`) is `->noActionOnDelete()`. Order history must survive catalog changes anyway.
 - **Never `restrictOnDelete()`**: Laravel emits `ON DELETE RESTRICT`, which SQL Server rejects as a
   syntax error. `NO ACTION` is SQL Server's restrict: the delete fails while a child row exists.
 
@@ -51,9 +51,9 @@ A SQL Server unique index allows only **one** NULL. So:
 ## Indexes that carry the query budget
 
 ```php
-// vendor_products: all active offers for a cart are one covered index seek per product
+// vendor_products: a product's offers, cheapest first: one covered seek, no sort
 $table->unique(['vendor_id', 'product_id']);
-DB::statement('CREATE INDEX ix_vp_lookup ON vendor_products (product_id, is_active) INCLUDE (vendor_id, price_agorot)');
+DB::statement('CREATE INDEX ix_vp_lookup ON vendor_products (product_id, is_active, price_agorot, vendor_id)');
 ```
 
 Every FK column gets an index. SQL Server doesn't create one automatically.
@@ -65,8 +65,9 @@ parameter. Put the flag in the index key instead, as `ix_vp_lookup` does.
 ## Statement limits
 
 - **2100 parameters per statement.** A bulk insert of N rows × C columns must stay below it.
-  The cart is capped at 100 lines in the FormRequest, which keeps every order-tree insert a single
-  statement. If that cap is ever raised, chunk with `intdiv(2000, $columnCount)` rows per insert.
+  The cart is capped at 100 lines in the FormRequest, which keeps the sub-order and item inserts
+  to one statement each. Discounts and alternatives can have several rows per line, so they are inserted
+  250 rows at a time. If the cap is ever raised, chunk the others too.
 
 ## Migrations
 

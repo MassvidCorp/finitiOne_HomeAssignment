@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { OrderSummary } from '../../api/types';
+import type { OrderHistory, OrderSummary } from '../../api/types';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Icon } from '../../components/Icon';
@@ -42,11 +42,11 @@ export function MyOrdersPage() {
   );
 }
 
-function OrdersBody({ pages }: { pages: { orders: OrderSummary[]; summary: { orders_count: number; spent_agorot: number; discount_agorot: number; savings_agorot: number } }[] }) {
+function OrdersBody({ pages }: { pages: OrderHistory[] }) {
   const summary = pages[0]?.summary;
   const orders = pages.flatMap((page) => page.orders);
 
-  if (summary === undefined || orders.length === 0) {
+  if (!summary || orders.length === 0) {
     return (
       <div className="account__empty">
         <EmptyState title="You haven't placed an order yet." icon="box">

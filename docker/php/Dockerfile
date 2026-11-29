@@ -1,5 +1,6 @@
 # PHP 8.3 FPM on Debian 12 with the Microsoft ODBC 18 driver and sqlsrv/pdo_sqlsrv 5.13
-# (the last driver line that supports PHP 8.3). Used by both the app and the queue worker.
+# (the last driver line that supports PHP 8.3), with the application and its packages baked in.
+# Shared by setup, app and queue.
 FROM php:8.3-fpm-bookworm
 
 ARG UID=1000
@@ -27,9 +28,20 @@ RUN groupmod -o -g "${GID}" www-data && usermod -o -u "${UID}" -g "${GID}" www-d
  && mkdir -p /var/www /home/www-data && chown www-data:www-data /var/www /home/www-data \
  && usermod -d /home/www-data www-data
 
-COPY php.ini /usr/local/etc/php/conf.d/zz-app.ini
-COPY www.conf /usr/local/etc/php-fpm.d/zz-app.conf
+COPY docker/php/php.ini /usr/local/etc/php/conf.d/zz-app.ini
+COPY docker/php/www.conf /usr/local/etc/php-fpm.d/zz-app.conf
+
+COPY --chmod=755 scripts/smoke.sh /usr/local/bin/smoke
 
 ENV COMPOSER_HOME=/home/www-data/.composer
 WORKDIR /var/www
 USER www-data
+
+COPY --chown=www-data:www-data backend/composer.json backend/composer.lock ./
+RUN composer install --no-interaction --no-scripts --no-autoloader
+
+COPY --chown=www-data:www-data backend/ ./
+# The app key is generated per build, so no key is ever committed or typed.
+RUN cp .env.example .env \
+ && composer dump-autoload --no-interaction \
+ && php artisan key:generate --no-interaction

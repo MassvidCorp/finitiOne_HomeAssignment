@@ -4,9 +4,10 @@ Who depends on whom, who owns each table and cache key, and what each entry poin
 Read it before you add a dependency, a query or a cache key. It tells you where the code
 belongs and what it may call.
 
-- **Status:** verified against the finished code on 2026-11-28 (`sync-dependency-map`).
-  `tests/Architecture/` enforces §1, §4, §5 and §11 on every `make test`; the query budgets in §5
-  are enforced by `tests/Feature/Api/*QueryBudgetTest.php`.
+- **Status:** verified line by line against the code on 2026-11-29 (`sync-dependency-map`).
+  `tests/Architecture/` checks the code against the rules in §1, §4 and §11 and the routes in §5. The
+  query budgets in §5 are tested by `tests/Feature/Api/*QueryBudgetTest.php`, `OrderHistoryTest`,
+  `OfferServiceTest` and `NotifyVendorJobTest`. `.claude/tools/ctx check` compares the class names.
 - **Precedence:** `docs/architecture.md` describes the behaviour. This file describes the wiring.
   If the two disagree, fix whichever one is wrong in the same commit as the code.
 
@@ -26,21 +27,25 @@ belongs and what it may call.
    │
  VendorNotificationService ─► VendorNotifierInterface ─► LogVendorNotifier
 
+ CatalogService ─► OfferService
+ OrderService ─► OrderReadService                        (the cached order)
  AuthService ─► CustomerService                          (+ the session guard, RateLimiter)
 ```
 
-A service may inject only the services drawn below it. No service injects `OrderService`
+A service may inject only the services drawn below it. `OrderReadService` injects none. No service injects `OrderService`
 except `VendorNotificationService`. `OrderService` reaches it only through the queue.
 
 ## 2. Services
 
 | Service | Injects | Public methods | Called by | Tables (R / W) | Cache keys (R / W) | Throws |
 |---|---|---|---|---|---|---|
-| `OfferService` | `OfferSelectionStrategyInterface` | `forProducts(list<int> $ids, bool $fresh = false): array<int, ProductOffers>` · `catalog(): list<ProductOffers>` · `warm(): int` · `updatePrice(int $offerId, int $priceAgorot): void` | `PricingService`, `ProductController`, `WarmCatalog`, `SetOfferPrice` | R `vendor_products` ⋈ `products` ⋈ `vendors` ⋈ `categories` · W `vendor_products` | R/W `v1:product:{id}`, `v1:catalog` | — |
+| `OfferService` | `OfferSelectionStrategyInterface` | `forProducts(list<int> $ids, bool $fresh = false): array<int, ProductOffers>` · `updatePrice(int $offerId, int $priceAgorot): void` | `PricingService`, `CatalogService`, `SetOfferPrice` | R `vendor_products` ⋈ `products` ⋈ `vendors` ⋈ `categories` · W `vendor_products` | R/W `v2:product:{id}` | — |
+| `CatalogService` | `OfferService` | `page(?int $categoryId, string $search, ?int $cursor): ProductPage` · `categories(): list<CategoryData>` | `ProductController`, `CategoryController` | R `products`, `product_terms`, `categories`, `vendor_products` (exists) | R/W `v1:first-page:{category\|all}`, `v1:categories` | — |
 | `CustomerService` | — | `get(int $id): CustomerData` · `register(string $name, string $email, string $password): Customer` · `static fromModel(Customer): CustomerData` | `PricingService`, `AuthService` | R/W `customers` | R/W `v1:customer:{id}` | `CustomerNotFound`, `EmailTaken` |
 | `DiscountConfigService` | `iterable $rules` | `compiled(): array<string, array>` (rule key → compiled map) | `PricingService` | R `discount_rules` | R/W `v1:discounts` | `MisconfiguredDiscountRule` |
 | `PricingService` | `OfferService`, `CustomerService`, `DiscountConfigService`, `iterable $rules` | `quote(Cart $cart, bool $authoritative = false): Quote` (a guest cart, `customerId` null, is priced as `CustomerData::guest()`) | `CartQuoteController`, `OrderService` | — | — | `ProductUnavailable`, (`CustomerNotFound`) |
-| `OrderService` | `PricingService` | `place(Cart $cart, int $expectedTotalAgorot, string $idempotencyKey): PlacedOrder` · `find(string $id, int $customerId): OrderView` · `history(int $customerId, ?string $cursor): OrderHistory` · `markSubOrder(SubOrderSnapshot $s, SubOrderStatus $to): void` | `OrderController`, `VendorNotificationService` | R/W `orders`, `sub_orders`, `order_items`, `order_item_discounts`, `order_item_alternatives` | R/W `v2:order:{id}`, `v1:idem:{key}` | `PriceChanged`, `IdempotencyKeyReused`, `TotalsMismatch`, `OrderNotFound` |
+| `OrderService` | `PricingService`, `OrderReadService` | `place(Cart $cart, int $expectedTotalAgorot, string $idempotencyKey): PlacedOrder` · `markSubOrder(SubOrderSnapshot $s, SubOrderStatus $to): void` | `CheckoutController`, `VendorNotificationService` | W `orders`, `sub_orders`, `order_items`, `order_item_discounts`, `order_item_alternatives` · R `orders` (by idempotency key) | R/W `v1:idem:{key}` | `PriceChanged`, `IdempotencyKeyReused`, `TotalsMismatch` |
+| `OrderReadService` | — | `find(string $id, int $customerId): OrderView` · `get(string $id): OrderView` (no owner check: services only) · `history(int $customerId, ?string $cursor): OrderHistory` · `remember(OrderView)` · `forget(string $id)` | `OrderController`, `OrderService` | R the order tables | R/W `v2:order:{id}` | `OrderNotFound` |
 | `AuthService` | `CustomerService` | `register(name, email, password, Session): CustomerData` · `login(email, password, ip, Session): CustomerData` · `logout(Session): void` · `current(): ?CustomerData` | `AuthController` | via `CustomerService` and the `web` session guard (R `customers` on login) | R/W `login:{sha256(email\|ip)}` (RateLimiter) | `EmailTaken`, `InvalidCredentials`, `TooManyLoginAttempts` |
 | `VendorNotificationService` | `VendorNotifierInterface`, `OrderService` | `notify(SubOrderSnapshot $s): void` · `markFailed(SubOrderSnapshot $s): void` | `NotifyVendorJob` | — (through `OrderService`) | — | — |
 
@@ -48,18 +53,17 @@ Notes that the wiring depends on:
 
 - `OfferService` runs the strategy **once, when it builds a `ProductOffers` entry**, and stores the
   winner as `ProductOffers::$best`. `PricingService` reads `$best` and never calls the strategy.
-- `Offer` carries `vendorName` and `vendorEmail`, so `OrderService` builds each
+- `Offer` carries `vendorName` and `vendorEmail`, so `OrderBuilder` builds each
   `SubOrderSnapshot` from the quote with no `vendors` query.
-- `updatePrice` runs 2 queries (the UPDATE, then a reload of that product's offers). It rebuilds
-  `v1:product:{id}` and replaces that product's entry inside `v1:catalog`. If `v1:catalog` is
-  missing, it calls `warm()`.
+- `updatePrice` runs 2 queries (the UPDATE, which returns the product id, then a reload of that
+  product's cheapest offers) and rebuilds `v2:product:{id}`.
+- `CatalogService` chooses product ids; `OfferService::forProducts` prices them.
 - `CustomerService` writes `customers` only through `register` (a new row, so no cached entry to
-  rebuild). `DiscountConfigService` has no runtime write path. `make fresh` flushes the cache and
-  runs `catalog:warm` after seeding.
+  rebuild). `DiscountConfigService` has no runtime write path. `make fresh` clears the cache after
+  seeding.
 - `AuthService` gets the session passed in by `AuthController` (`$request->session()`); it never
-  reads the request. `current()` reads only the session's customer id and returns the cached
-  `CustomerData`, so `GET /auth/me` costs no query when warm.
-- The price comparison (`alternatives`, `savings`) is computed by `PriceComparison` from the
+  reads the request. `current()` returns the cached `CustomerData` for the signed-in id.
+- The price comparison (`alternatives`, `savings`) comes from `PriceComparison`, using the
   `ProductOffers` the cache already holds: no query anywhere it appears.
 
 ## 3. Pure collaborators (no DB, no cache, no config)
@@ -72,7 +76,9 @@ Notes that the wiring depends on:
 | `CategoryDiscountRule` | rule, key `category`, priority 20 | `AbstractPercentageRule` | same | same |
 | `LoyaltyCustomerDiscountRule` | rule, key `loyalty`, priority 30 | `AbstractPercentageRule` | same, `LoyaltyTier` | same |
 | `Money` | helper, static | — | — | `AbstractPercentageRule` |
-| `PriceComparison` | helper, static | — | `ProductOffers`, `Offer` → `OfferAlternative` | `PricingService` (each line), `ProductResource` (`other_offers`, per unit) |
+| `PriceComparison` | helper, static | — | `Offer` → `OfferAlternative` | `OfferService` (`perUnit`, once per build), `PricingService` (`forQuantity`, `savings`) |
+| `OrderBuilder` | helper, static | — | `Quote` → `OrderDraft`; throws `TotalsMismatch` | `OrderService` |
+| `SearchTerms` | helper, static | — | — | `CatalogService`, `DemoSeeder` |
 | `LogVendorNotifier` | notifier | `VendorNotifierInterface` | `Log` facade (its one side effect) | `VendorNotificationService` |
 
 ## 4. Contracts and bindings
@@ -83,7 +89,7 @@ Notes that the wiring depends on:
 | `OfferSelectionStrategyInterface` | `LowestPriceStrategy` | `PricingServiceProvider` | `bind` |
 | `VendorNotifierInterface` | `LogVendorNotifier` | `AppServiceProvider` | `bind` |
 | the pricing services (`Offer`, `Customer`, `DiscountConfig`, `Pricing`) | — | `PricingServiceProvider` | `singleton` (stateless) |
-| `OrderService`, `VendorNotificationService`, `AuthService` | — | `AppServiceProvider` | `singleton` (stateless) |
+| `CatalogService`, `OrderReadService`, `OrderService`, `VendorNotificationService`, `AuthService` | — | `AppServiceProvider` | `singleton` (stateless) |
 | auth guard `web` | provider `customers` → `App\Models\Customer` | `config/auth.php` | session driver; sessions in Redis DB 2 (`SESSION_CONNECTION=session`) |
 | rate limiter `api` | — | `AppServiceProvider::boot` | `RateLimiter::for('api', …)`: `config('marketplace.rate_limit_per_minute')` per IP, counted in Redis (`throttleApi('api', redis: true)`) |
 
@@ -92,30 +98,32 @@ tag list (skill `new-discount-rule`).
 
 ## 5. Entry points — the call chain and its budget
 
-The budgets are the ones in `rules/performance.md` §1. "Warm" means `catalog:warm` has run and the
-customer and discount keys are filled.
+The budgets are the ones in `rules/performance.md` §1. "Warm" means the request's products are cached and the
+customer and discount keys are filled. **Every request from a signed-in browser adds 1** to the numbers
+below: Sanctum's `AuthenticateSession` loads the customer by primary key (decision 44,
+`SessionQueryBudgetTest`).
 
-| Entry point | Middleware | Request | Controller → service | Resource | Queries warm / cold |
+| Entry point | Middleware | Request | Controller → service | Resource | Own queries warm / cold |
 |---|---|---|---|---|---|
-| `GET /api/products` | api group | — | `ProductController@index` → `OfferService::catalog()` | `ProductResource` | 0 / 1 |
-| `POST /api/cart/quote` | api group | `QuoteCartRequest` | `CartQuoteController@store` → `PricingService::quote($cart)` | `QuoteResource` | 0 / 2 (3 if even the catalog is cold) |
+| `GET /api/products` | api group | `ListProductsRequest` | `ProductController@index` → `CatalogService::page(...)` | `ProductPageResource` | 0 on the first page, else 1 / 2 |
+| `GET /api/categories` | api group | — | `CategoryController@index` → `CatalogService::categories()` | `CategoryResource` | 0 / 1 |
+| `POST /api/cart/quote` | api group | `QuoteCartRequest` | `CartQuoteController@store` → `PricingService::quote($cart)` | `QuoteResource` | 0 / 2 (3 if the products aren't cached either) |
 | `POST /api/auth/register` | api group + `EnsureSession` | `RegisterRequest` | `AuthController@register` → `AuthService::register(...)` | `{customer}` (201) | 1 (the insert) |
 | `POST /api/auth/login` | api group + `EnsureSession` | `LoginRequest` | `AuthController@login` → `AuthService::login(...)` | `{customer}` | 1 (the customer by email) |
 | `POST /api/auth/logout` | api group + `EnsureSession` | — | `AuthController@logout` → `AuthService::logout()` | 204 | 0 |
 | `GET /api/auth/me` | api group | — | `AuthController@me` → `AuthService::current()` | `{customer\|null}` | 0 / 1 |
-| `POST /api/orders` | api group + `RequireCustomer` + `RequireIdempotencyKey` | `PlaceOrderRequest` | `OrderController@store` → `OrderService::place(...)` | `OrderResource` (201, or 200 on replay) | 6 / ≤ 8; a replay costs 0 |
-| `GET /api/orders/{id}` | api group + `RequireCustomer` | `ShowOrderRequest` | `OrderController@show` → `OrderService::find($id, $customerId)` | `OrderResource` | 0 / ≤ 5 |
-| `GET /api/me/orders` | api group + `RequireCustomer` | `ListOrdersRequest` (`?cursor=`) | `OrderController@index` → `OrderService::history($customerId, $cursor)` | `OrderHistoryResource` | 4 for any page size |
+| `POST /api/orders` | api group + `RequireCustomer` + `RequireIdempotencyKey` | `PlaceOrderRequest` | `CheckoutController@store` → `OrderService::place(...)` | `OrderResource` (201, or 200 on replay) | 6 / ≤ 8; a replay costs 0 |
+| `GET /api/orders/{id}` | api group + `RequireCustomer` | `ShowOrderRequest` | `OrderController@show` → `OrderReadService::find($id, $customerId)` | `OrderResource` | 0 / ≤ 5 |
+| `GET /api/me/orders` | api group + `RequireCustomer` | `ListOrdersRequest` (`?cursor=`) | `OrderController@index` → `OrderReadService::history($customerId, $cursor)` | `OrderHistoryResource` | 4 for any page size; 3 on later pages |
 | `NotifyVendorJob::handle` | — | `SubOrderSnapshot` | → `VendorNotificationService::notify()` | — | 1 / 1 |
 | `NotifyVendorJob::failed` | — | `SubOrderSnapshot` | → `VendorNotificationService::markFailed()` | — | 1 / 1 |
-| `catalog:warm` | — | — | `WarmCatalog` → `OfferService::warm()` | — | 1 |
 | `offers:set-price {offer} {agorot}` | — | — | `SetOfferPrice` → `OfferService::updatePrice()` | — | 2 |
 
 `AssignRequestId` is **global** (first in the stack), so even a 404 with no route carries a
 request id. The api group, in order: `EnsureJsonRequest` → `EnsureApiKey` →
 `EnsureFrontendRequestsAreStateful` (Sanctum: session + CSRF for the SPA's origin only) → `throttle:api`
-(`rules/api-contract.md`). `RequireCustomer` and `EnsureSession` are route middleware; both read
-only the session, never the DB. Middleware reads `config('marketplace.*')` and the request and never calls a
+(`rules/api-contract.md`). `RequireCustomer` and `EnsureSession` are route middleware. Neither adds a query: `RequireCustomer` uses the
+customer that Sanctum has already loaded. Middleware reads `config('marketplace.*')` and the request and never calls a
 service. A rejection throws `App\Exceptions\Http\RequestRejected` (a `DomainException`), and
 `App\Exceptions\ApiExceptionRenderer` turns every api/* exception into the error envelope.
 
@@ -123,7 +131,7 @@ Requests: `CartRequest` (abstract: `lines` rules, `toCart(): Cart` with the sess
 null for a guest) ← `QuoteCartRequest`, `PlaceOrderRequest` (+ `expected_total_agorot`,
 `expectedTotalAgorot(): int`, `idempotencyKey(): string` from the header that `RequireIdempotencyKey`
 already checked). `CustomerRequest` (abstract: `customerId(): int` from the session) ←
-`ShowOrderRequest`, `ListOrdersRequest` (`cursor`: a ULID). `Auth\RegisterRequest`,
+`ShowOrderRequest`, `ListOrdersRequest` (`cursor`: a ULID). `ListProductsRequest` (category, search, cursor). `Auth\RegisterRequest`,
 `Auth\LoginRequest` (emails lower-cased, `clientIp()` for the login throttle).
 
 ## 6. Table ownership
@@ -132,24 +140,26 @@ One writer per table at runtime. Readers go through the owner's methods.
 
 | Table | Runtime writer | Read by | Written at setup by |
 |---|---|---|---|
-| `categories` | — | `OfferService` (name, in the product join) | `DemoSeeder` |
+| `categories` | — | `CatalogService`, `OfferService` (name, in the product join) | `DemoSeeder` |
+| `product_terms` | — | `CatalogService` | `DemoSeeder` |
 | `vendors` | — | `OfferService` (name, email) | `DemoSeeder` |
-| `products` | — | `OfferService` | `DemoSeeder` |
-| `vendor_products` | `OfferService::updatePrice` | `OfferService` | `DemoSeeder` |
-| `customers` | `CustomerService::register` | `CustomerService`, the `web` guard (login, through `AuthService`) | `DemoSeeder` (demo password `password`) |
+| `products` | — | `CatalogService`, `OfferService` | `DemoSeeder` |
+| `vendor_products` | `OfferService::updatePrice` | `OfferService`, `CatalogService` (has an active offer?) | `DemoSeeder` |
+| `customers` | `CustomerService::register` | `CustomerService`, the `web` guard (sign-in by email, and once per signed-in request by id) | `DemoSeeder` (demo password `password`) |
 | `discount_rules` | — | `DiscountConfigService` | `DemoSeeder` |
-| `orders`, `sub_orders`, `order_items`, `order_item_discounts`, `order_item_alternatives` | `OrderService` | `OrderService` | — |
+| `orders`, `sub_orders`, `order_items`, `order_item_discounts`, `order_item_alternatives` | `OrderService` | `OrderReadService`, `OrderService` (idempotency key) | — |
 | `failed_jobs` | the framework | — | — |
 
 ## 7. Cache key ownership
 
 | Key | Owner (the only writer) | Value | Rebuilt / dropped when |
 |---|---|---|---|
-| `v1:product:{id}` | `OfferService` | `ProductOffers` | rebuilt by `updatePrice`, `warm`; misses bulk-put by `forProducts` |
-| `v1:catalog` | `OfferService` | `list<ProductOffers>` | entry replaced by `updatePrice`; rebuilt by `warm` |
+| `v2:product:{id}` | `OfferService` | `ProductOffers` | misses bulk-put by `forProducts`; rebuilt by `updatePrice` |
+| `v1:first-page:{category\|all}` | `CatalogService` | `list<int>` | 60 s TTL |
+| `v1:categories` | `CatalogService` | `list<CategoryData>` | TTL |
 | `v1:customer:{id}` | `CustomerService` | `CustomerData` | TTL only (registration creates a new id; nothing updates a customer) |
 | `v1:discounts` | `DiscountConfigService` | compiled rule maps | TTL only (no write path in scope) |
-| `v2:order:{id}` | `OrderService` | `OrderView` (v2: savings + alternatives) | put after commit; dropped by `markSubOrder` |
+| `v2:order:{id}` | `OrderReadService` | `OrderView` (v2: savings + alternatives) | `OrderService` calls `remember` after commit and `forget` in `markSubOrder` |
 | `v1:idem:{key}` | `OrderService` | `{order_id, fingerprint}` (array) | put after commit; expiry |
 | `login:{sha256(email\|ip)}` | `AuthService` (via `RateLimiter`) | failed sign-in count | cleared on success; decays after `marketplace.login.decay_seconds` |
 | sessions (Redis DB 2) | the framework's session store | session id → customer id, CSRF token | regenerated on sign-in/up; invalidated on sign-out |
@@ -163,15 +173,21 @@ Laravel 13 unserializes nothing else (a gadget-chain guard), and an unlisted cla
 | DTO | Built by | Consumed by | Cached in |
 |---|---|---|---|
 | `Cart`, `CartLine` | `CartRequest::toCart()` | `PricingService`, `OrderService` (fingerprint) | — |
-| `Offer`, `ProductOffers` | `OfferService` | `PricingService`, `ProductResource`, `LowestPriceStrategy`, `PriceComparison` | `v1:product:*`, `v1:catalog` |
-| `OfferAlternative` | `PriceComparison`; `OrderService::load` (from `order_item_alternatives`) | `PricedLine`, `OrderItemView`, `QuoteResource::alternative()` | inside `v2:order:*` |
-| `CustomerData` | `CustomerService` (`get`, `fromModel`) | `PricingService`, rules, `CustomerResource`, `AuthController` | `v1:customer:*` |
+| `Offer` | `OfferService` | `LowestPriceStrategy`, `PriceComparison`; held by `ProductOffers`, `PricingLine`, `PricedLine` | inside `v2:product:*` |
+| `ProductOffers` | `OfferService` | `PricingService`, `CatalogService`, `ProductResource`; held by `ProductPage`, `PricingLine` | `v2:product:*` |
+| `ProductPage`, `CategoryData` | `CatalogService` | `ProductPageResource`, `CategoryResource` | `CategoryData` in `v1:categories` |
+| `OrderDraft` | `OrderBuilder` | `OrderService` | — |
+| `OfferAlternative` | `PriceComparison`; `OrderReadService::load` (from `order_item_alternatives`) | `QuoteResource::alternative()`; held by `ProductOffers`, `PricedLine`, `OrderItemView` | inside `v2:product:*` and `v2:order:*` |
+| `CustomerData` | `CustomerService` (`get`, `fromModel`); `CustomerData::guest()`, called by `PricingService` | `PricingService`, rules, `AuthService`, `AuthController`, `CustomerResource`; held by `Quote` | `v1:customer:*` |
 | `DiscountRuleRow` | `DiscountConfigService` | each rule's `compile()` | inside `v1:discounts` |
 | `PricingLine` | `PricingService` | rules' `apply()` | — |
-| `AppliedDiscount`, `PricedLine`, `VendorGroup`, `Quote` | `PricingService` | `OrderService`, `QuoteResource`, `PriceChanged` details | — |
-| `OrderView`, `SubOrderView`, `OrderItemView`, `PlacedOrder` | `OrderService` | `OrderResource`, `OrderController` (status code) | `v2:order:*` |
-| `OrderHistory`, `OrderSummary` | `OrderService::history` | `OrderHistoryResource` | — |
-| `SubOrderSnapshot` | `OrderService` | `NotifyVendorJob`, `VendorNotificationService`, `VendorNotifierInterface` | the queue payload |
+| `AppliedDiscount` | `AbstractPercentageRule`; `PricingService` (when it clamps one); `OrderReadService::load` | `PricingService`, `QuoteResource`; held by `PricedLine`, `OrderItemView` | inside `v2:order:*` |
+| `PricedLine`, `VendorGroup` | `PricingService` | `OrderBuilder`, `QuoteResource`; held by `Quote` | — |
+| `Quote` | `PricingService` | `OrderService` (the total), `OrderBuilder`, `QuoteResource`, `PriceChanged` (its details, rendered by `ApiExceptionRenderer`) | — |
+| `OrderView`, `SubOrderView`, `OrderItemView` | `OrderBuilder` (new orders), `OrderReadService` | `OrderResource`; `OrderView` is held by `OrderDraft`, `PlacedOrder` | `v2:order:*` |
+| `PlacedOrder` | `OrderService` | `CheckoutController` (status code) | — |
+| `OrderHistory`, `OrderSummary`, `OrderTotals` | `OrderReadService::history` | `OrderHistoryResource` | — |
+| `SubOrderSnapshot` | `OrderBuilder` | `OrderService` (dispatch, `markSubOrder`), `NotifyVendorJob`, `VendorNotificationService`, `LogVendorNotifier`; held by `OrderDraft` | the queue payload |
 
 ## 9. Domain exceptions → HTTP
 
@@ -185,13 +201,13 @@ same renderer (`rules/api-contract.md` lists every code).
 | `CustomerNotFound` | `CUSTOMER_NOT_FOUND` | 422 | `CustomerService` |
 | `PriceChanged` | `PRICE_CHANGED` | 409 | `OrderService::place` |
 | `IdempotencyKeyReused` | `IDEMPOTENCY_KEY_REUSED` | 409 | `OrderService::place` |
-| `OrderNotFound` | `ORDER_NOT_FOUND` | 404 | `OrderService::find` (also another customer's order) |
+| `OrderNotFound` | `ORDER_NOT_FOUND` | 404 | `OrderReadService::find` (also another customer's order) |
 | `EmailTaken` | `EMAIL_TAKEN` | 422 | `CustomerService::register` |
 | `InvalidCredentials` | `INVALID_CREDENTIALS` | 422 | `AuthService::login` |
 | `TooManyLoginAttempts` | `TOO_MANY_LOGIN_ATTEMPTS` | 429 | `AuthService::login` |
 | `RequestRejected::unauthenticated` / `::sessionRequired` | `UNAUTHENTICATED` / `SESSION_REQUIRED` | 401 / 400 | `RequireCustomer` / `EnsureSession` |
 | (framework) `TokenMismatchException` → 419 | `CSRF_TOKEN_MISMATCH` | 419 | Sanctum's CSRF check |
-| `TotalsMismatch` | `INTERNAL_ERROR` | 500 | `OrderService::place` (invariant check) |
+| `TotalsMismatch` | `INTERNAL_ERROR` | 500 | `OrderBuilder::build` (invariant check) |
 | `MisconfiguredDiscountRule` | `INTERNAL_ERROR` | 500 | rules' `compile()`, via `DiscountConfigService` |
 
 ## 10. Frontend
@@ -199,7 +215,8 @@ same renderer (`rules/api-contract.md` lists every code).
 ```
 route             page              hooks                                   endpoint
 (layout)          AppLayout         useMe → UserMenu (useLogout)            GET /auth/me, POST /auth/logout
-/                 CatalogPage       useProducts                             GET /products
+/                 CatalogPage       useCatalogFilters (URL), useProducts    GET /products, GET /categories
+                                    (paged), useCategories
                   + CartPanel       useCartRequest → useQuote               POST /cart/quote (debounced 300 ms)
 /review           ReviewPage        useCartRequest(0) → useQuote,           POST /cart/quote, POST /orders
                                     usePlaceOrder (guest: sign-in link)
@@ -223,16 +240,22 @@ never redirects to `/login` (that needs `RouterProvider` from `react-router/dom`
 `api/client.ts`: base URL, headers, `credentials: 'include'`, the `X-XSRF-TOKEN` header on writes
 (fetching `/sanctum/csrf-cookie` once if the cookie is missing, and once more on a 419), envelope →
 `ApiError`. `api/types.ts` mirrors §5 and `rules/api-contract.md`. Cart state (`{ lines }` only) lives
-in `CartProvider` (reducer + `localStorage`), read through `useCart()`. Nothing else holds client state.
+in `CartProvider` (reducer + `localStorage`), read through `useCart()`. The catalog's filters (`category`, `search`) live in the URL, read by
+`useCatalogFilters`; its only local state is the text being typed, which belongs to one history
+entry. Everything else is local UI state: form fields, an open menu, the "prices changed" notice.
+
+`main.tsx` renders in React's `StrictMode`. In development only, it mounts every component twice, so a
+page's first load shows each GET twice in the network tab: one cancelled, one kept. A production build
+sends one.
 
 ## 11. Forbidden edges — what `tests/Architecture/` asserts
 
 | Namespace | Must not reference |
 |---|---|
-| `App\Http\Controllers` | `App\Models`, `Illuminate\Support\Facades\DB`, `Cache`; any second service in one action |
-| `App\Http\Middleware`, `App\Http\Requests`, `App\Http\Resources` | `App\Models` queries, `DB`, `App\Services` (they may read `Auth::guard('web')->id()`: the session, no query) |
-| `App\Helpers`, `App\Discounts`, `App\Pricing` | `App\Models`, `DB`, `Cache`, `config()`, `App\Services` |
-| `App\Data` | `App\Models`, `Illuminate\Database` |
+| `App\Http\Controllers` | `App\Models`, `Illuminate\Support\Facades\DB`, `Cache`; more than one service per class (also jobs and commands) |
+| `App\Http\Middleware`, `App\Http\Requests`, `App\Http\Resources` | `App\Models`, `DB`, `App\Services`; requests and resources also never `Cache`; resources also never `App\Helpers` or `config()` (middleware and requests may read `Auth::guard('web')->id()`) |
+| `App\Helpers`, `App\Discounts`, `App\Pricing` | `App\Models`, `App\Services`, any facade, `Illuminate\Database`, `config()`, `cache()`, `app()` |
+| `App\Data` | `App\Models`, `App\Services`, `Illuminate\Database` |
 | `App\Jobs`, `App\Console\Commands` | `App\Models`, `DB`; more than one service |
 | `App\Services\*` | the services that are not below it in §1 |
 | `App\Models` | `App\Services`, `DB` |

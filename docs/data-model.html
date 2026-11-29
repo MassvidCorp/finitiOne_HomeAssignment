@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data model and caching</title>
+<style>
+/* Layout: one reading column for prose, diagrams break out wider in their own scroll boxes */
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --fg:#1b2230; --muted:#5b6475; --line:#c9cfda;
+  --zone:#eef1f6; --thead:#e3e8f1;
+  --accent:#0f7c86;      /* cascade chain / the path under discussion */
+  --snap:#a1620b;        /* snapshot columns */
+  --pk:#5b4bb3;
+  --display:system-ui,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12161d; --surface:#1a2029; --fg:#e4e8ef; --muted:#9aa4b5; --line:#3a4352;
+  --zone:#171c24; --thead:#252d39; --accent:#45c2cc; --snap:#e3a648; --pk:#a99cf2; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12161d; --surface:#1a2029; --fg:#e4e8ef; --muted:#9aa4b5; --line:#3a4352;
+  --zone:#171c24; --thead:#252d39; --accent:#45c2cc; --snap:#e3a648; --pk:#a99cf2; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.6}
+.wrap{max-width:1180px;margin:0 auto;padding-block:40px 64px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  display:grid;gap:56px}
+.prose{max-width:68ch;display:grid;gap:14px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.2;margin:0}
+h1{font-size:2.1rem;font-weight:600}
+h2{font-size:1.45rem;font-weight:600}
+h3{font-size:1.05rem;font-weight:600}
+p,ul{margin:0}
+ul{padding-inline-start:1.2em;display:grid;gap:6px}
+.lede{color:var(--muted);font-size:1.05rem}
+.eyebrow{font-family:var(--mono);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+code{font-family:var(--mono);font-size:.86em;background:var(--thead);padding:1px 5px;border-radius:4px}
+section{display:grid;gap:20px}
+
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.opt{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;display:grid;gap:10px;align-content:start;min-width:0}
+.opt.pick{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.opt .verdict{font-family:var(--mono);font-size:.78rem;letter-spacing:.04em}
+.opt.pick .verdict{color:var(--accent)}
+.opt:not(.pick) .verdict{color:var(--muted)}
+.math{font-family:var(--mono);font-size:.85rem;color:var(--muted)}
+
+figure{margin:0;display:grid;gap:10px}
+.scroll{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.scroll svg{display:block;width:100%;min-width:980px;height:auto}
+figcaption{color:var(--muted);font-size:.9rem;max-width:80ch}
+
+/* svg styling from page tokens */
+.zone{fill:var(--zone);stroke:var(--line);stroke-dasharray:4 4}
+.zlabel{font:600 11px var(--mono);letter-spacing:.08em;fill:var(--muted)}
+.tbl{fill:var(--surface);stroke:var(--line)}
+.snapbox{stroke:var(--accent);stroke-opacity:.55}
+.thead{fill:var(--thead)}
+.tname{font:600 12.5px var(--mono);fill:var(--fg)}
+.col{font:400 11.5px var(--mono);fill:var(--fg)}
+.tag{font:500 10.5px var(--mono);fill:var(--muted)}
+.tag.pk{fill:var(--pk)} .tag.fk{fill:var(--muted)} .tag.snap{fill:var(--snap)}
+.edge{fill:none;stroke:var(--muted);stroke-width:1.4}
+.cascade{fill:none;stroke:var(--accent);stroke-width:2.2}
+.ahead{fill:var(--muted)} .ahead-c{fill:var(--accent)}
+.elabel{font:500 11px var(--body);fill:var(--muted)}
+.elabel.ec{fill:var(--accent)}
+.node{fill:var(--surface);stroke:var(--line);stroke-width:1.2}
+.node.store{fill:var(--thead)}
+.node.hot{stroke:var(--accent);stroke-width:2}
+.ntitle{font:600 13px var(--display);fill:var(--fg)}
+.nsub{font:400 11px var(--mono);fill:var(--muted)}
+.flow{fill:none;stroke:var(--fg);stroke-width:1.4}
+.flow.hot{stroke:var(--accent);stroke-width:2.2}
+.flow.cold{stroke:var(--muted);stroke-dasharray:5 4}
+.ahead-f{fill:var(--fg)}
+.flabel{font:500 11px var(--body);fill:var(--fg)}
+.flabel.hot{fill:var(--accent)}
+.flabel.cold{fill:var(--muted)}
+.lane{font:600 11px var(--mono);letter-spacing:.08em;fill:var(--muted)}
+
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.fact{border-top:2px solid var(--line);padding-top:12px;display:grid;gap:6px;min-width:0}
+.fact h3{font-size:.98rem}
+.fact p{color:var(--muted);font-size:.92rem}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:.85rem;color:var(--muted)}
+.key span{display:inline-flex;align-items:center;gap:8px}
+.sw{width:22px;height:0;border-top:2px solid var(--muted);display:inline-block}
+.sw.c{border-top:2.5px solid var(--accent)}
+.sw.d{border-top:2px dashed var(--muted)}
+.chip{font-family:var(--mono);font-size:.78rem}
+.chip.s{color:var(--snap)} .chip.p{color:var(--pk)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="prose">
+    <div class="eyebrow">Multi-vendor orders</div>
+    <h1>Data model and caching</h1>
+    <p class="lede">The twelve tables behind products, offers, discounts and orders, and how the cheapest vendor is cached. The tables, keys and delete rules were generated from the running SQL Server schema on 2026-11-29.</p>
+  </header>
+
+  <section>
+    <div class="prose">
+      <div class="eyebrow">Part 1 · Database</div>
+      <h2>Twelve tables in three groups</h2>
+      <p>The <strong>catalog</strong> holds what can be bought. An <em>offer</em> (<code>vendor_products</code>) is one vendor's price for one product, and <code>product_terms</code> is the search index. The <strong>middle group</strong> holds customers and discount settings. The <strong>orders group</strong> records each purchase. It copies names and prices at order time, so later catalog changes never alter an order.</p>
+    </div>
+    <div class="key">
+      <span><i class="sw c"></i>cascade: deleted with its parent</span>
+      <span><i class="sw"></i>NO ACTION: a parent that is in use can't be deleted</span>
+      <span><span class="chip">→ table</span>foreign key</span>
+      <span><span class="chip s">snapshot</span>copied at order time</span>
+      <span><span class="chip p">PK ulid</span>id made in PHP, so each table is one bulk insert</span>
+    </div>
+    <figure>
+      <div class="scroll"><svg viewBox="0 0 1232 756" role="img" aria-label="Entity relationship diagram of the twelve tables. Catalog: categories, products, vendor_products, vendors and product_terms. Customers and discount_rules. Orders contain sub_orders, which contain order_items, which have order_item_discounts and order_item_alternatives.">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead"/></marker><marker id="ah-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead-c"/></marker></defs>
+<rect class="zone" x="8" y="28" width="294" height="674" rx="10"/><text class="zlabel" x="20" y="48">CATALOG</text>
+<rect class="zone" x="333" y="28" width="274" height="432" rx="10"/><text class="zlabel" x="345" y="48">CUSTOMERS &amp; RULE PARAMETERS</text>
+<rect class="zone" x="638" y="28" width="586" height="714" rx="10"/><text class="zlabel" x="650" y="48">ORDERS · snapshots; only the status changes later</text>
+<rect class="tbl" x="40" y="60" width="250" height="68" rx="6"/><rect class="thead" x="40" y="60" width="250" height="26" rx="6"/><text class="tname" x="50" y="77">categories</text>
+<text class="col" x="50" y="99">id</text><text class="tag pk" x="280" y="99" text-anchor="end">PK</text>
+<text class="col" x="50" y="117">name</text><text class="tag " x="280" y="117" text-anchor="end">unique</text>
+<rect class="tbl" x="40" y="170" width="250" height="104" rx="6"/><rect class="thead" x="40" y="170" width="250" height="26" rx="6"/><text class="tname" x="50" y="187">products</text>
+<text class="col" x="50" y="209">id</text><text class="tag pk" x="280" y="209" text-anchor="end">PK</text>
+<text class="col" x="50" y="227">category_id</text><text class="tag fk" x="280" y="227" text-anchor="end">→ categories</text>
+<text class="col" x="50" y="245">sku</text><text class="tag " x="280" y="245" text-anchor="end">unique</text>
+<text class="col" x="50" y="263">name</text><text class="tag " x="280" y="263" text-anchor="end">nvarchar</text>
+<rect class="tbl" x="40" y="320" width="250" height="122" rx="6"/><rect class="thead" x="40" y="320" width="250" height="26" rx="6"/><text class="tname" x="50" y="337">vendor_products</text>
+<text class="col" x="50" y="359">id</text><text class="tag pk" x="280" y="359" text-anchor="end">PK</text>
+<text class="col" x="50" y="377">vendor_id</text><text class="tag fk" x="280" y="377" text-anchor="end">→ vendors</text>
+<text class="col" x="50" y="395">product_id</text><text class="tag fk" x="280" y="395" text-anchor="end">→ products</text>
+<text class="col" x="50" y="413">price_agorot</text><text class="tag " x="280" y="413" text-anchor="end">bigint</text>
+<text class="col" x="50" y="431">is_active</text><text class="tag " x="280" y="431" text-anchor="end">bit</text>
+<rect class="tbl" x="40" y="490" width="250" height="86" rx="6"/><rect class="thead" x="40" y="490" width="250" height="26" rx="6"/><text class="tname" x="50" y="507">vendors</text>
+<text class="col" x="50" y="529">id</text><text class="tag pk" x="280" y="529" text-anchor="end">PK</text>
+<text class="col" x="50" y="547">name</text><text class="tag " x="280" y="547" text-anchor="end">nvarchar</text>
+<text class="col" x="50" y="565">email</text><text class="tag " x="280" y="565" text-anchor="end">nvarchar</text>
+<rect class="tbl" x="40" y="620" width="250" height="68" rx="6"/><rect class="thead" x="40" y="620" width="250" height="26" rx="6"/><text class="tname" x="50" y="637">product_terms</text>
+<text class="col" x="50" y="659">term</text><text class="tag pk" x="280" y="659" text-anchor="end">PK</text>
+<text class="col" x="50" y="677">product_id</text><text class="tag pk" x="280" y="677" text-anchor="end">PK → products</text>
+<rect class="tbl" x="345" y="60" width="250" height="140" rx="6"/><rect class="thead" x="345" y="60" width="250" height="26" rx="6"/><text class="tname" x="355" y="77">customers</text>
+<text class="col" x="355" y="99">id</text><text class="tag pk" x="585" y="99" text-anchor="end">PK</text>
+<text class="col" x="355" y="117">name</text><text class="tag " x="585" y="117" text-anchor="end">nvarchar</text>
+<text class="col" x="355" y="135">email</text><text class="tag " x="585" y="135" text-anchor="end">unique</text>
+<text class="col" x="355" y="153">loyalty_tier</text><text class="tag " x="585" y="153" text-anchor="end">nvarchar</text>
+<text class="col" x="355" y="171">password</text><text class="tag " x="585" y="171" text-anchor="end">nvarchar</text>
+<text class="col" x="355" y="189">remember_token</text><text class="tag " x="585" y="189" text-anchor="end">nvarchar · null</text>
+<rect class="tbl" x="345" y="270" width="250" height="176" rx="6"/><rect class="thead" x="345" y="270" width="250" height="26" rx="6"/><text class="tname" x="355" y="287">discount_rules</text>
+<text class="col" x="355" y="309">id</text><text class="tag pk" x="585" y="309" text-anchor="end">PK</text>
+<text class="col" x="355" y="327">rule_key</text><text class="tag " x="585" y="327" text-anchor="end">nvarchar</text>
+<text class="col" x="355" y="345">label</text><text class="tag " x="585" y="345" text-anchor="end">nvarchar</text>
+<text class="col" x="355" y="363">basis_points</text><text class="tag " x="585" y="363" text-anchor="end">int</text>
+<text class="col" x="355" y="381">category_id</text><text class="tag fk" x="585" y="381" text-anchor="end">→ categories · null</text>
+<text class="col" x="355" y="399">min_quantity</text><text class="tag " x="585" y="399" text-anchor="end">int · null</text>
+<text class="col" x="355" y="417">loyalty_tier</text><text class="tag " x="585" y="417" text-anchor="end">nvarchar · null</text>
+<text class="col" x="355" y="435">is_active</text><text class="tag " x="585" y="435" text-anchor="end">bit</text>
+<rect class="tbl snapbox" x="650" y="60" width="250" height="212" rx="6"/><rect class="thead" x="650" y="60" width="250" height="26" rx="6"/><text class="tname" x="660" y="77">orders</text>
+<text class="col" x="660" y="99">id</text><text class="tag pk" x="890" y="99" text-anchor="end">PK ulid</text>
+<text class="col" x="660" y="117">customer_id</text><text class="tag fk" x="890" y="117" text-anchor="end">→ customers</text>
+<text class="col" x="660" y="135">idempotency_key</text><text class="tag " x="890" y="135" text-anchor="end">unique</text>
+<text class="col" x="660" y="153">request_fingerprint</text><text class="tag " x="890" y="153" text-anchor="end">nchar</text>
+<text class="col" x="660" y="171">status</text><text class="tag " x="890" y="171" text-anchor="end">nvarchar</text>
+<text class="col" x="660" y="189">currency</text><text class="tag " x="890" y="189" text-anchor="end">nchar</text>
+<text class="col" x="660" y="207">subtotal_agorot</text><text class="tag " x="890" y="207" text-anchor="end">bigint</text>
+<text class="col" x="660" y="225">discount_agorot</text><text class="tag " x="890" y="225" text-anchor="end">bigint</text>
+<text class="col" x="660" y="243">total_agorot</text><text class="tag " x="890" y="243" text-anchor="end">bigint</text>
+<text class="col" x="660" y="261">savings_agorot</text><text class="tag " x="890" y="261" text-anchor="end">bigint</text>
+<rect class="tbl snapbox" x="650" y="330" width="250" height="194" rx="6"/><rect class="thead" x="650" y="330" width="250" height="26" rx="6"/><text class="tname" x="660" y="347">sub_orders</text>
+<text class="col" x="660" y="369">id</text><text class="tag pk" x="890" y="369" text-anchor="end">PK ulid</text>
+<text class="col" x="660" y="387">order_id</text><text class="tag fk" x="890" y="387" text-anchor="end">→ orders</text>
+<text class="col" x="660" y="405">vendor_id</text><text class="tag fk" x="890" y="405" text-anchor="end">→ vendors</text>
+<text class="col" x="660" y="423">vendor_name</text><text class="tag snap" x="890" y="423" text-anchor="end">snapshot</text>
+<text class="col" x="660" y="441">status</text><text class="tag " x="890" y="441" text-anchor="end">nvarchar</text>
+<text class="col" x="660" y="459">subtotal_agorot</text><text class="tag " x="890" y="459" text-anchor="end">bigint</text>
+<text class="col" x="660" y="477">discount_agorot</text><text class="tag " x="890" y="477" text-anchor="end">bigint</text>
+<text class="col" x="660" y="495">total_agorot</text><text class="tag " x="890" y="495" text-anchor="end">bigint</text>
+<text class="col" x="660" y="513">notified_at</text><text class="tag " x="890" y="513" text-anchor="end">datetime2 · null</text>
+<rect class="tbl snapbox" x="950" y="60" width="250" height="230" rx="6"/><rect class="thead" x="950" y="60" width="250" height="26" rx="6"/><text class="tname" x="960" y="77">order_items</text>
+<text class="col" x="960" y="99">id</text><text class="tag pk" x="1190" y="99" text-anchor="end">PK ulid</text>
+<text class="col" x="960" y="117">sub_order_id</text><text class="tag fk" x="1190" y="117" text-anchor="end">→ sub_orders</text>
+<text class="col" x="960" y="135">product_id</text><text class="tag fk" x="1190" y="135" text-anchor="end">→ products</text>
+<text class="col" x="960" y="153">vendor_product_id</text><text class="tag fk" x="1190" y="153" text-anchor="end">→ vendor_products</text>
+<text class="col" x="960" y="171">product_name</text><text class="tag snap" x="1190" y="171" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="189">quantity</text><text class="tag " x="1190" y="189" text-anchor="end">int</text>
+<text class="col" x="960" y="207">unit_price_agorot</text><text class="tag snap" x="1190" y="207" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="225">subtotal_agorot</text><text class="tag " x="1190" y="225" text-anchor="end">bigint</text>
+<text class="col" x="960" y="243">discount_agorot</text><text class="tag " x="1190" y="243" text-anchor="end">bigint</text>
+<text class="col" x="960" y="261">total_agorot</text><text class="tag " x="1190" y="261" text-anchor="end">bigint</text>
+<text class="col" x="960" y="279">savings_agorot</text><text class="tag " x="1190" y="279" text-anchor="end">bigint</text>
+<rect class="tbl snapbox" x="950" y="350" width="250" height="176" rx="6"/><rect class="thead" x="950" y="350" width="250" height="26" rx="6"/><text class="tname" x="960" y="367">order_item_discounts</text>
+<text class="col" x="960" y="389">id</text><text class="tag pk" x="1190" y="389" text-anchor="end">PK</text>
+<text class="col" x="960" y="407">order_item_id</text><text class="tag fk" x="1190" y="407" text-anchor="end">→ order_items</text>
+<text class="col" x="960" y="425">discount_rule_id</text><text class="tag fk" x="1190" y="425" text-anchor="end">→ discount_rules</text>
+<text class="col" x="960" y="443">rule_key</text><text class="tag snap" x="1190" y="443" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="461">label</text><text class="tag snap" x="1190" y="461" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="479">basis_points</text><text class="tag snap" x="1190" y="479" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="497">amount_agorot</text><text class="tag " x="1190" y="497" text-anchor="end">bigint</text>
+<text class="col" x="960" y="515">sequence</text><text class="tag " x="1190" y="515" text-anchor="end">tinyint</text>
+<rect class="tbl snapbox" x="950" y="570" width="250" height="158" rx="6"/><rect class="thead" x="950" y="570" width="250" height="26" rx="6"/><text class="tname" x="960" y="587">order_item_alternatives</text>
+<text class="col" x="960" y="609">id</text><text class="tag pk" x="1190" y="609" text-anchor="end">PK</text>
+<text class="col" x="960" y="627">order_item_id</text><text class="tag fk" x="1190" y="627" text-anchor="end">→ order_items</text>
+<text class="col" x="960" y="645">vendor_id</text><text class="tag fk" x="1190" y="645" text-anchor="end">→ vendors</text>
+<text class="col" x="960" y="663">vendor_name</text><text class="tag snap" x="1190" y="663" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="681">unit_price_agorot</text><text class="tag snap" x="1190" y="681" text-anchor="end">snapshot</text>
+<text class="col" x="960" y="699">extra_cost_agorot</text><text class="tag " x="1190" y="699" text-anchor="end">bigint</text>
+<text class="col" x="960" y="717">sequence</text><text class="tag " x="1190" y="717" text-anchor="end">tinyint</text>
+<path class="edge" d="M165,128 L165,168" marker-end="url(#ah)"/>
+<text class="elabel" x="173" y="152" text-anchor="start">1 → N</text>
+<path class="edge" d="M165,274 L165,318" marker-end="url(#ah)"/>
+<text class="elabel" x="173" y="300" text-anchor="start">has offers</text>
+<path class="edge" d="M165,490 L165,444" marker-end="url(#ah)"/>
+<text class="elabel" x="173" y="470" text-anchor="start">sells</text>
+<path class="cascade" d="M40,240 L24,240 L24,650 L38,650" marker-end="url(#ah-c)"/>
+<text class="elabel ec" x="40" y="612" text-anchor="start">search words · cascade</text>
+<path class="edge" d="M290,94 L318,94 L318,340 L343,340" marker-end="url(#ah)"/>
+<path class="edge" d="M595,100 L648,100" marker-end="url(#ah)"/>
+<text class="elabel" x="622" y="92" text-anchor="middle">places</text>
+<path class="cascade" d="M775,272 L775,328" marker-end="url(#ah-c)"/>
+<text class="elabel ec" x="783" y="304" text-anchor="start">one per vendor · cascade</text>
+<path class="cascade" d="M900,400 L926,400 L926,150 L948,150" marker-end="url(#ah-c)"/>
+<path class="cascade" d="M1075,290 L1075,348" marker-end="url(#ah-c)"/>
+<text class="elabel ec" x="1067" y="324" text-anchor="end">why it costs this · cascade</text>
+<path class="cascade" d="M1200,200 L1212,200 L1212,640 L1202,640" marker-end="url(#ah-c)"/>
+</svg></div>
+      <figcaption>Every column is shown except <code>created_at</code> and <code>updated_at</code>. Arrows go from parent to child. To keep the diagram readable, foreign keys from orders into the catalog and discount rules are shown as "→ table" instead of arrows; all of them are NO ACTION. Laravel's <code>failed_jobs</code> and <code>migrations</code> tables aren't shown. Money is whole agorot (<code>bigint</code>), and percentages are basis points.</figcaption>
+    </figure>
+    <div class="facts">
+      <div class="fact"><h3>Finding the cheapest offer fast</h3><p>The index <code>(product_id, is_active, price_agorot, vendor_id)</code> is already in price order. SQL Server ranks the offers and returns only the cheapest 4 plus the total count, whether 4 vendors sell the product or 500.</p></div>
+      <div class="fact"><h3>One sub-order per vendor</h3><p>The database enforces this with <code>UNIQUE (order_id, vendor_id)</code>. Each sub-order queues one vendor notification.</p></div>
+      <div class="fact"><h3>Rules: logic in code, settings in rows</h3><p>A row says "Books −10%", and its <code>rule_key</code> names the class that applies it. A new kind of rule is one class and one line to register it. Another discount of an existing kind is just a row.</p></div>
+      <div class="fact"><h3>Every agora explained</h3><p><code>order_item_discounts</code> records each rule applied, in order. <code>order_item_alternatives</code> keeps the other vendors' prices at the time, which explain the savings.</p></div>
+      <div class="fact"><h3>No duplicate orders</h3><p><code>idempotency_key</code> is unique, so SQL Server decides when two identical requests race. <code>request_fingerprint</code> catches a key reused for a different cart.</p></div>
+      <div class="fact"><h3>Search without scanning</h3><p><code>product_terms</code> has one row per word. Each search word must match the start of one of the product's words, so it can use an index instead of <code>LIKE '%word%'</code>.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="prose">
+      <div class="eyebrow">Part 2 · Caching</div>
+      <h2>Cache the cheapest offer per product, not per cart</h2>
+      <p><strong>Each product's cheapest vendor doesn't depend on the rest of the cart</strong>, because there are no per-vendor shipping fees or bundles. So one cached entry per product works for every cart that contains it.</p>
+    </div>
+    <div class="compare">
+      <div class="opt"><div class="verdict">PER CART · REJECTED</div><h3>Key = the whole cart</h3><p>Almost every cart is different, so most requests would miss the cache. One price change would also mean finding every cart that contains the product.</p></div>
+      <div class="opt pick"><div class="verdict">PER PRODUCT · CHOSEN</div><h3>Key = one product</h3><p><code>v2:product:{id}</code> holds the product, its offer count, the cheapest offer and up to 3 alternatives. It stays small however many vendors sell the product. A price change rebuilds one key.</p></div>
+    </div>
+    <figure>
+      <div class="scroll"><svg viewBox="0 0 1000 360" role="img" aria-label="A quote reads its products from Redis in one bulk call. One SQL query loads any that are missing. A price change updates SQL Server and rebuilds one Redis key. Placing an order reads prices directly from SQL Server.">
+<defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead-f"/></marker><marker id="fh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead-c"/></marker><marker id="fc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahead"/></marker></defs>
+<text class="lane" x="20" y="24">QUOTE · every cart change</text><text class="lane" x="20" y="318">WRITE · a price changes</text><text class="lane" x="560" y="214">ORDER · the customer submits</text>
+<rect class="node " x="20" y="44" width="170" height="60" rx="8"/><text class="ntitle" x="105" y="70" text-anchor="middle">Cart</text><text class="nsub" x="105" y="88" text-anchor="middle">product ids + qty</text><rect class="node store hot" x="280" y="44" width="200" height="60" rx="8"/><text class="ntitle" x="380" y="70" text-anchor="middle">Redis</text><text class="nsub" x="380" y="88" text-anchor="middle">v2:product:{id} × N</text><rect class="node " x="560" y="44" width="200" height="60" rx="8"/><text class="ntitle" x="660" y="70" text-anchor="middle">Discount rules</text><text class="nsub" x="660" y="88" text-anchor="middle">cheapest already chosen</text><rect class="node " x="830" y="44" width="150" height="60" rx="8"/><text class="ntitle" x="905" y="70" text-anchor="middle">Quote</text><text class="nsub" x="905" y="88" text-anchor="middle">split by vendor</text>
+<path class="flow hot" d="M190,74 L278,74" marker-end="url(#fh)"/><text class="flabel hot" x="234" y="66" text-anchor="middle">1 bulk read</text>
+<path class="flow hot" d="M480,74 L558,74" marker-end="url(#fh)"/><text class="flabel hot" x="519" y="66" text-anchor="middle">all hits</text><path class="flow hot" d="M760,74 L828,74" marker-end="url(#fh)"/>
+<rect class="node store" x="280" y="234" width="200" height="60" rx="8"/><text class="ntitle" x="380" y="260" text-anchor="middle">SQL Server</text><text class="nsub" x="380" y="278" text-anchor="middle">source of truth</text>
+<path class="flow cold" d="M380,106 L380,232" marker-end="url(#fc)"/><path class="flow cold" d="M420,232 L420,106" marker-end="url(#fc)"/>
+<text class="flabel cold" x="430" y="150">misses only: 1 query for all</text><text class="flabel cold" x="430" y="165">of them, then 1 bulk write</text>
+<rect class="node " x="20" y="234" width="170" height="60" rx="8"/><text class="ntitle" x="105" y="260" text-anchor="middle">OfferService</text><text class="nsub" x="105" y="278" text-anchor="middle">updatePrice()</text>
+<path class="flow" d="M190,264 L278,264" marker-end="url(#fa)"/><text class="flabel" x="234" y="256" text-anchor="middle">UPDATE</text>
+<path class="flow" d="M150,232 L150,190 L300,190 L300,106" marker-end="url(#fa)"/><text class="flabel" x="160" y="182">rebuild that 1 key</text>
+<rect class="node " x="700" y="234" width="210" height="60" rx="8"/><text class="ntitle" x="805" y="260" text-anchor="middle">OrderService</text><text class="nsub" x="805" y="278" text-anchor="middle">charged = stored price</text>
+<path class="flow" d="M480,264 L698,264" marker-end="url(#fa)"/><text class="flabel" x="589" y="256" text-anchor="middle">fresh read · 1 query</text>
+<text class="flabel cold" x="805" y="318" text-anchor="middle">total ≠ confirmed → 409, nothing written</text>
+</svg></div>
+      <figcaption>The diagram shows product prices only. With a warm cache, a guest's quote uses no database queries; a signed-in request adds one lookup for Laravel's session check. The customer and the discount rules are cached too.</figcaption>
+    </figure>
+    <div class="facts">
+      <div class="fact"><h3>Filled when first read</h3><p>All of a request's missing products are loaded in one query. Nothing loads the whole catalog: in a test with 2 million offers, doing that at startup ran out of memory.</p></div>
+      <div class="fact"><h3>Orders don't use cached prices</h3><p>Placing an order reads prices from SQL Server. If the total isn't the one the customer confirmed, the API returns <code>409 PRICE_CHANGED</code> and saves nothing.</p></div>
+      <div class="fact"><h3>When this would change</h3><p>With per-vendor shipping fees, buying from fewer vendors could be cheaper overall. Choosing a vendor for each product separately would no longer be enough.</p></div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

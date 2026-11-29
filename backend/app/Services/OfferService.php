@@ -7,35 +7,34 @@ namespace App\Services;
 use App\Contracts\OfferSelectionStrategyInterface;
 use App\Data\Offer;
 use App\Data\ProductOffers;
-use Closure;
-use Illuminate\Database\Query\Builder;
+use App\Helpers\PriceComparison;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * Owns vendor_products and every cache key derived from it: v1:product:{id} and v1:catalog.
- * Builds each ProductOffers once, choosing its winner with the strategy at build time.
+ * Owns vendor_products and v2:product:{id}. Builds each ProductOffers once: the strategy's winner
+ * and the price comparison are stored with it. Products are cached the first time they are read.
  */
 final class OfferService
 {
-    private const string CATALOG_KEY = 'v1:catalog';
+    private const string PRODUCT_KEY = 'v2:product:';
 
     public function __construct(
         private readonly OfferSelectionStrategyInterface $strategy,
     ) {}
 
     /**
-     * The given products with their active offers, keyed by product id. Products with no active
+     * The given products with their best offer, keyed by product id. Products with no active
      * offer are absent. $fresh reads SQL Server and skips the cache (the order path).
      *
-     * @param list<int> $productIds
+     * @param list<int> $productIds bounded by the caller (a page or a cart)
      * @return array<int, ProductOffers>
      */
     public function forProducts(array $productIds, bool $fresh = false): array
     {
         if ($fresh) {
-            return $this->load(static fn(Builder $q): Builder => $q->whereIn('p.id', $productIds));
+            return $this->load($productIds);
         }
 
         // One round trip for every key, one query for the misses, one round trip to store them.
@@ -45,71 +44,41 @@ final class OfferService
             if ($entry instanceof ProductOffers) {
                 $found[$entry->productId] = $entry;
             } else {
-                $missing[] = self::productIdFromKey((string) $key);
+                $missing[] = (int) substr((string) $key, strlen(self::PRODUCT_KEY));
             }
         }
 
         if ($missing !== []) {
-            $loaded = $this->load(static fn(Builder $q): Builder => $q->whereIn('p.id', $missing));
-            $this->storeProducts($loaded);
+            $loaded = $this->load($missing);
+            $this->store($loaded);
             $found += $loaded;
         }
 
         return $found;
     }
 
-    /** @return list<ProductOffers> every product that has at least one active offer, by product id */
-    public function catalog(): array
-    {
-        $catalog = Cache::get(self::CATALOG_KEY);
-        if (is_array($catalog)) {
-            /** @var list<ProductOffers> $catalog */
-            return $catalog;
-        }
-
-        $this->warm();
-
-        /** @var list<ProductOffers> */
-        return Cache::get(self::CATALOG_KEY, []);
-    }
-
-    /** Rebuild every v1:product:* entry and v1:catalog in one query. Returns the product count. */
-    public function warm(): int
-    {
-        $products = $this->load(static fn(Builder $q): Builder => $q);
-
-        $this->storeProducts($products);
-        Cache::put(self::CATALOG_KEY, array_values($products), config()->integer('marketplace.cache_ttl.catalog'));
-
-        return count($products);
-    }
-
-    /** Change one offer's price and rebuild the keys it affects in place. Two queries. */
+    /** Change one offer's price and rebuild its product's cache entry. Two queries. */
     public function updatePrice(int $vendorProductId, int $priceAgorot): void
     {
         if ($priceAgorot < 1) {
             throw new InvalidArgumentException('A price must be at least 1 agora.');
         }
 
-        $updated = DB::table('vendor_products')
-            ->where('id', $vendorProductId)
-            ->update(['price_agorot' => $priceAgorot, 'updated_at' => now()]);
-        if ($updated === 0) {
+        /** @var object{product_id: string}|null $updated */
+        $updated = DB::selectOne(
+            'UPDATE vendor_products SET price_agorot = ?, updated_at = ? OUTPUT inserted.product_id WHERE id = ?',
+            [$priceAgorot, now(), $vendorProductId],
+            useReadPdo: false,
+        );
+        if ($updated === null) {
             throw new InvalidArgumentException("Offer {$vendorProductId} does not exist.");
         }
 
-        $productOf = static fn(Builder $sub): Builder => $sub->select('product_id')->from('vendor_products')->where('id', $vendorProductId);
-        $rebuilt = $this->load(static fn(Builder $q): Builder => $q->whereIn('p.id', $productOf));
-        $product = reset($rebuilt) ?: null;
-
-        if ($product !== null) {
-            $this->storeProducts([$product->productId => $product]);
-        }
-        $this->replaceInCatalog($product);
+        $this->store($this->load([(int) $updated->product_id]));
     }
 
     /** @param array<int, ProductOffers> $products */
-    private function storeProducts(array $products): void
+    private function store(array $products): void
     {
         if ($products === []) {
             return;
@@ -121,57 +90,41 @@ final class OfferService
         Cache::putMany($entries, config()->integer('marketplace.cache_ttl.product'));
     }
 
-    /** Swap one product's entry inside v1:catalog without re-reading the whole catalog. */
-    private function replaceInCatalog(?ProductOffers $product): void
-    {
-        $catalog = Cache::get(self::CATALOG_KEY);
-        if (! is_array($catalog)) {
-            $this->warm();
-
-            return;
-        }
-
-        $byId = [];
-        foreach ($catalog as $entry) {
-            if ($entry instanceof ProductOffers) {
-                $byId[$entry->productId] = $entry;
-            }
-        }
-        if ($product !== null) {
-            $byId[$product->productId] = $product;
-        }
-        ksort($byId);
-
-        Cache::put(self::CATALOG_KEY, array_values($byId), config()->integer('marketplace.cache_ttl.catalog'));
-    }
-
     /**
-     * The one offer query: every active offer of the selected products, joined to its product,
-     * category and vendor. Served by ix_vp_lookup (product_id, is_active) INCLUDE (vendor_id, price_agorot).
+     * The one offer query. SQL Server ranks each product's active offers on ix_vp_lookup, which is
+     * already in price order, and returns only the winner's candidates: a product sold by 500
+     * vendors costs PHP the same as one sold by 4.
      *
-     * @param Closure(Builder): Builder $scope narrows the products
-     * @return array<int, ProductOffers> keyed by product id, ordered by product id
+     * @param list<int> $productIds
+     * @return array<int, ProductOffers> keyed by product id
      */
-    private function load(Closure $scope): array
+    private function load(array $productIds): array
     {
-        $query = DB::table('vendor_products as vp')
-            ->join('products as p', 'p.id', '=', 'vp.product_id')
+        $maxAlternatives = config()->integer('marketplace.comparison.max_alternatives');
+
+        $ranked = DB::table('vendor_products')
+            ->where('is_active', true)
+            ->whereIn('product_id', $productIds)
+            ->select(['id', 'product_id', 'vendor_id', 'price_agorot'])
+            ->selectRaw('ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY price_agorot, vendor_id) AS price_rank')
+            ->selectRaw('COUNT(*) OVER (PARTITION BY product_id) AS offer_count');
+        $rows = DB::query()->fromSub($ranked, 'o')
+            ->join('products as p', 'p.id', '=', 'o.product_id')
             ->join('categories as c', 'c.id', '=', 'p.category_id')
-            ->join('vendors as v', 'v.id', '=', 'vp.vendor_id')
-            ->where('vp.is_active', true)
-            ->orderBy('p.id')
-            ->orderBy('vp.vendor_id')
-            ->select([
-                'vp.id as vendor_product_id', 'vp.vendor_id', 'vp.price_agorot',
+            ->join('vendors as v', 'v.id', '=', 'o.vendor_id')
+            ->where('o.price_rank', '<=', $maxAlternatives + 1)
+            ->orderBy('o.product_id')
+            ->orderBy('o.price_rank')
+            ->get([
+                'o.id as vendor_product_id', 'o.product_id', 'o.vendor_id', 'o.price_agorot', 'o.offer_count',
                 'v.name as vendor_name', 'v.email as vendor_email',
-                'p.id as product_id', 'p.sku', 'p.name as product_name',
-                'p.category_id', 'c.name as category_name',
+                'p.sku', 'p.name as product_name', 'p.category_id', 'c.name as category_name',
             ]);
 
         $offers = [];
         $meta = [];
-        foreach ($scope($query)->get() as $row) {
-            /** @var object{vendor_product_id: string, vendor_id: string, price_agorot: string, vendor_name: string, vendor_email: string, product_id: string, sku: string, product_name: string, category_id: string, category_name: string} $row */
+        foreach ($rows as $row) {
+            /** @var object{vendor_product_id: string, product_id: string, vendor_id: string, price_agorot: string, offer_count: string, vendor_name: string, vendor_email: string, sku: string, product_name: string, category_id: string, category_name: string} $row */
             $productId = (int) $row->product_id;
             $offers[$productId][] = new Offer(
                 vendorProductId: (int) $row->vendor_product_id,
@@ -184,16 +137,18 @@ final class OfferService
         }
 
         $products = [];
-        foreach ($offers as $productId => $list) {
+        foreach ($offers as $productId => $candidates) {
             $row = $meta[$productId];
+            $best = $this->strategy->select($candidates);
             $products[$productId] = new ProductOffers(
                 productId: $productId,
                 sku: $row->sku,
                 name: $row->product_name,
                 categoryId: (int) $row->category_id,
                 categoryName: $row->category_name,
-                offers: $list,
-                best: $this->strategy->select($list),
+                offerCount: (int) $row->offer_count,
+                best: $best,
+                alternatives: PriceComparison::perUnit($candidates, $best, $maxAlternatives),
             );
         }
 
@@ -202,11 +157,6 @@ final class OfferService
 
     private static function productKey(int $productId): string
     {
-        return "v1:product:{$productId}";
-    }
-
-    private static function productIdFromKey(string $key): int
-    {
-        return (int) substr($key, strlen('v1:product:'));
+        return self::PRODUCT_KEY . $productId;
     }
 }

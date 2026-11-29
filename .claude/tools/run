@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# The pipeline's state and checks. Everything lives in .claude/runs/<slug>/, so a run can resume.
+#   run start <slug>           create the run and record the code it starts from
+#   run tree                   fingerprint of the code now (any change to it changes this)
+#   run live                   do the containers run the code on disk? (exit 1 if not)
+#   run diff <slug> [--stat]   everything changed since the start, new files included
+#   run check <slug> <phase>   is the phase's handoff complete, short enough and about this code?
+#   run approve <slug>         record the human's approval of this exact plan
+#   run scope <slug>           is the approved plan unchanged, and only its files touched?
+# <phase>: analysis, plan, implementation, review, qa
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 64; }
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+# A git tree of the working directory, minus the runs, built in a temporary index: the real index,
+# branch and files are untouched. Works with uncommitted and untracked files.
+tree() (
+  index=$(mktemp); trap 'rm -f "$index"' EXIT
+  cp "$(git rev-parse --git-path index)" "$index"
+  export GIT_INDEX_FILE=$index
+  git add -A -- . ':(exclude).claude/runs'
+  git rm -rq --cached --ignore-unmatch -- .claude/runs
+  git write-tree
+)
+
+# Without the source mounted, or when a mount lags, tests pass against old code.
+live() {
+  local part service folder files list here there
+  for part in "app backend app bootstrap/app.php config database routes tests" "frontend frontend src"; do
+    read -r service folder files <<<"$part"
+    list="find $files -type f ! -name '.*' | LC_ALL=C sort | xargs cat | cksum"
+    here=$(cd "$folder" && sh -c "$list")
+    there=$(docker compose exec -T "$service" sh -c "$list" </dev/null) || fail "the $service container is not running (make up)"
+    [ "$here" = "$there" ] || fail "the $service container runs different code from the disk: make up, or restart it"
+  done
+  echo "the containers run the code on disk"
+}
+
+[ "${1:-}" = tree ] && { tree; exit; }
+[ "${1:-}" = live ] && { live; exit; }
+[ $# -ge 2 ] || usage
+[[ "$2" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "a slug is lower-case words joined by dashes"
+dir=.claude/runs/$2
+[ "$1" = start ] || [ -f "$dir/.base" ] || fail "no run called $2 (run start $2)"
+
+check() {
+  local file max headings statuses
+  case "$1" in
+    analysis)       file=01-analysis.md       max=1500 statuses='READY|QUESTIONS'
+                    headings='Task|Acceptance criteria|Relevant code|Constraints|Questions' ;;
+    plan)           file=02-plan.md           max=2500 statuses='READY|BLOCKED'
+                    headings='Approach|Files|Steps|Tests|Out of scope' ;;
+    implementation) file=03-implementation.md max=800  statuses='DONE|BLOCKED'
+                    headings='Changes|Checks run' ;;
+    review)         file=04-review.md         max=1500 statuses='PASS|FAIL'
+                    headings='Acceptance criteria|Findings|Checks run|Lessons' ;;
+    qa)             file=05-qa.md             max=1500 statuses='PASS|FAIL|BLOCKED'
+                    headings='Scenarios|Findings' ;;
+    *) usage ;;
+  esac
+  [ -f "$dir/$file" ] || fail "$file is missing"
+  grep -qE "^Status: ($statuses)\$" "$dir/$file" || fail "$file needs a line: Status: $statuses"
+  [ "$(grep -cE '^Status: ' "$dir/$file")" = 1 ] || fail "$file has more than one Status line"
+  local heading
+  while IFS= read -r heading; do
+    grep -qxF "## $heading" "$dir/$file" || fail "$file has no \"## $heading\" section"
+  done < <(tr '|' '\n' <<<"$headings")
+  local tokens=$(($(wc -c <"$dir/$file") / 4))
+  [ "$tokens" -le "$max" ] || fail "$file is ~$tokens tokens, over its budget of $max: shorten it"
+  case "$1" in review | qa)
+    grep -qxF "Code: $(tree)" "$dir/$file" || fail "$file is not about the current code: run the phase again" ;;
+  esac
+  echo "$file: $(grep -E '^Status: ' "$dir/$file"), ~$tokens of $max tokens"
+}
+
+scope() {
+  [ -f "$dir/.approved" ] || fail "the plan was never approved"
+  [ "$(cat "$dir/.approved")" = "$(git hash-object "$dir/02-plan.md")" ] || fail "the plan changed after it was approved"
+  local planned changed extra
+  planned=$(awk '/^## / { on = ($0 == "## Files") } on' "$dir/02-plan.md" | sed -nE 's/^- `([^`]+)`.*/\1/p' | sort -u)
+  changed=$(git diff --no-renames --name-only "$(cat "$dir/.base")" "$(tree)" | sort -u)
+  extra=$(comm -13 <(printf '%s\n' "$planned") <(printf '%s\n' "$changed") | sed '/^$/d')
+  [ -z "$extra" ] || fail "changed but not in the plan:
+$extra"
+  echo "in scope: the approved plan is unchanged and only its files were touched"
+}
+
+case "$1" in
+  start)
+    [ ! -e "$dir" ] || fail "$dir already exists: resume it or choose another slug"
+    base=$(tree); mkdir -p "$dir"; echo "$base" >"$dir/.base"; echo "$dir" ;;
+  diff)
+    [ "${3:-}" = "" ] || [ "${3:-}" = --stat ] || usage
+    git --no-pager diff --no-ext-diff --no-textconv --no-color ${3:+--stat} "$(cat "$dir/.base")" "$(tree)" ;;
+  check) [ $# = 3 ] || usage; check "$3" ;;
+  approve)
+    check plan >/dev/null
+    grep -qx 'Status: READY' "$dir/02-plan.md" || fail "the plan is not READY"
+    [ "$(cat "$dir/.base")" = "$(tree)" ] || fail "the code changed since the run started: plan again"
+    git hash-object "$dir/02-plan.md" >"$dir/.approved"; echo "approved" ;;
+  scope) scope ;;
+  *) usage ;;
+esac

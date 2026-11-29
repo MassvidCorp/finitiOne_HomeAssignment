@@ -39,7 +39,7 @@ final class PriceChangedTest extends ApiTestCase
     public function test_the_order_is_priced_from_sql_server_even_when_the_cache_is_stale(): void
     {
         Queue::fake();
-        app(OfferService::class)->warm();
+        app(OfferService::class)->forProducts(range(1, 7));
         DB::table('vendor_products')->where('id', 2)->update(['price_agorot' => 9_000]); // bypasses OfferService
 
         $this->apiPost('/api/cart/quote', self::goldenCart())->assertJsonPath('totals.total_agorot', 41_906);

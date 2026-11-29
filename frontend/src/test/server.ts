@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import type { AuthResponse, Order, OrderHistory, Product, Quote } from '../api/types';
+import type { AuthResponse, Category, Order, OrderHistory, ProductPage, Quote } from '../api/types';
+import categories from './fixtures/categories.json';
 import me from './fixtures/me.json';
 import myOrders from './fixtures/my-orders.json';
 import order from './fixtures/order-notified.json';
@@ -10,7 +11,8 @@ import quote from './fixtures/quote-golden.json';
 // Fixtures are real responses recorded from the running API (signed in as Dana, Gold), so they
 // match the contract.
 export const fixtures = {
-  products: products as Product[],
+  categories: categories as Category[],
+  products: products as ProductPage,
   me: me as AuthResponse,
   goldenQuote: quote as Quote,
   notifiedOrder: order as Order,
@@ -26,6 +28,7 @@ export const server = setupServer(
   http.get('http://api.test/sanctum/csrf-cookie', () => new HttpResponse(null, { status: 204 })),
   http.get(api('/auth/me'), () => HttpResponse.json(fixtures.me)),
   http.get(api('/products'), () => HttpResponse.json(fixtures.products)),
+  http.get(api('/categories'), () => HttpResponse.json(fixtures.categories)),
   http.post(api('/cart/quote'), () => HttpResponse.json(fixtures.goldenQuote)),
   http.get(api('/orders/:id'), () => HttpResponse.json(fixtures.notifiedOrder)),
   http.get(api('/me/orders'), () => HttpResponse.json(fixtures.myOrders)),

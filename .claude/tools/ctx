@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Reads one slice of the project's context instead of whole files.
+#   ctx find <word>            rows of the dependency map that mention it, with their table headers
+#   ctx toc <doc>              a document's headings
+#   ctx section <doc> <text>   one section: the first heading containing <text>, with its subsections
+#   ctx check                  does the map still match the code? (exit 1 if not)
+# <doc> is map, architecture, decisions, requirements, or a rules file's name (money, react, ...).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+MAP=.claude/context/dependency-map.md
+
+usage() { sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 64; }
+
+doc() {
+  case "$1" in
+    map) echo "$MAP" ;;
+    architecture | decisions | requirements) echo "docs/$1.md" ;;
+    *) [[ "$1" =~ ^[a-z0-9-]+$ && -f ".claude/rules/$1.md" ]] || { echo "unknown document: $1" >&2; exit 64; }
+       echo ".claude/rules/$1.md" ;;
+  esac
+}
+
+find_rows() {
+  awk -v word="$1" '
+    BEGIN { word = tolower(word) }
+    /^## / { heading = $0; header = ""; shown = 0; next }
+    /^\|[-:| ]+\|[ ]*$/ { header = previous; next }
+    !/^\|/ { header = ""; }
+    {
+      if (index(tolower($0), word)) {
+        if (heading != last) { print "\n" heading; last = heading; lasthead = "" }
+        if (header != "" && header != lasthead) { print header; lasthead = header }
+        print; found = 1
+      }
+      previous = $0
+    }
+    END { exit !found }' "$MAP" || { echo "no match for \"$1\" in the map" >&2; exit 1; }
+}
+
+section() {
+  awk -v want="$2" '
+    BEGIN { want = tolower(want) }
+    /^```/ { fence = !fence }
+    !fence && /^#+ / {
+      level = index($0, " ") - 1
+      if (on && level <= start) exit
+      if (!on && index(tolower($0), want)) { on = 1; start = level }
+    }
+    on { print; found = 1 }
+    END { exit !found }' "$1" || { echo "no heading contains \"$2\"" >&2; exit 1; }
+}
+
+check() {
+  local failed=0 file name
+  while IFS= read -r file; do
+    name=$(basename "$file" .php)
+    grep -qw "$name" "$MAP" || { echo "not in the map: $file"; failed=1; }
+  done < <(find backend/app/{Services,Helpers,Contracts,Discounts,Pricing,Jobs,Notifiers,Console,Data} \
+    backend/app/Http/{Controllers/Api,Middleware,Requests,Resources} -name '*.php' | sort)
+  while IFS= read -r name; do
+    [ -n "$(find backend/app -name "$name.php" -print -quit)" ] || { echo "in the map, not in the code: $name"; failed=1; }
+  done < <(grep -oE '\b[A-Z][A-Za-z]+(Service|Controller|Strategy|Rule|Job|Request|Resource|Notifier|Builder)\b' "$MAP" | sort -u)
+  [ "$failed" = 0 ] && echo "the map matches the code"
+  return "$failed"
+}
+
+case "${1:-}" in
+  find) [ $# = 2 ] || usage; find_rows "$2" ;;
+  toc) [ $# = 2 ] || usage; file=$(doc "$2"); awk '/^```/ { f = !f } !f && /^#+ /' "$file" ;;
+  section) [ $# -ge 3 ] || usage; file=$(doc "$2"); shift 2; section "$file" "$*" ;;
+  check) check ;;
+  *) usage ;;
+esac

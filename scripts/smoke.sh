@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
-# End-to-end check against the running stack (make up + make fresh first).
+# End-to-end check, run inside the app container: docker compose exec app smoke
 # Signs in as the Gold demo customer, prices the reference cart, places the order and waits for
-# the queue worker to log one vendor notification per sub-order. Host needs only bash and curl;
-# JSON is read with PHP inside the app container.
+# the queue worker to log one vendor notification per sub-order.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
-SPA=${SPA:-http://localhost:5173}
-KEY=${API_KEY:-local-spa-key}
+# Through the web app's proxy, as a browser would. Sanctum and Vite both check the public host.
+SPA=${SPA:-http://frontend:5173}
+HOST_HEADER=localhost:5173
+ORIGIN="http://$HOST_HEADER"
+KEY=${API_KEYS%%,*}
+LOG=/var/www/storage/logs/laravel.log
 JAR=$(mktemp)
 trap 'rm -f "$JAR"' EXIT
 
 step() { printf '\n== %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
-json() { docker compose exec -T app php -r '$j = json_decode(stream_get_contents(STDIN), true); '"$1"; }
+json() { php -r '$j = json_decode(stream_get_contents(STDIN), true); '"$1"; }
 xsrf() { awk '$6 == "XSRF-TOKEN" { print $7 }' "$JAR" | sed 's/%3D/=/g; s/%2F/\//g; s/%2B/+/g'; }
 call() { # method path [body]
   curl -s -b "$JAR" -c "$JAR" -X "$1" "$SPA$2" \
     -H 'Accept: application/json' -H 'Content-Type: application/json' -H "X-Api-Key: $KEY" \
-    -H "Origin: $SPA" -H "X-XSRF-TOKEN: $(xsrf)" ${IDEMPOTENCY_KEY:+-H "Idempotency-Key: $IDEMPOTENCY_KEY"} \
+    -H "Host: $HOST_HEADER" -H "Origin: $ORIGIN" -H "X-XSRF-TOKEN: $(xsrf)" ${IDEMPOTENCY_KEY:+-H "Idempotency-Key: $IDEMPOTENCY_KEY"} \
     ${3:+-d "$3"} -w '\n%{http_code}'
 }
 body() { sed '$d' <<<"$1"; }
@@ -30,7 +32,7 @@ r=$(call GET /api/products)
 body "$r" | json 'echo count($j["data"] ?? $j), " products\n";'
 
 step "Sign in as dana@example.com (Gold tier)"
-curl -s -b "$JAR" -c "$JAR" "$SPA/sanctum/csrf-cookie" -H "Origin: $SPA" -o /dev/null
+curl -s -b "$JAR" -c "$JAR" "$SPA/sanctum/csrf-cookie" -H "Host: $HOST_HEADER" -H "Origin: $ORIGIN" -o /dev/null
 r=$(call POST /api/auth/login '{"email":"dana@example.com","password":"password"}')
 [ "$(code "$r")" = 200 ] || fail "login returned $(code "$r"): $(body "$r")"
 echo "signed in"
@@ -41,7 +43,7 @@ r=$(call POST /api/cart/quote "$CART")
 [ "$(code "$r")" = 200 ] || fail "quote returned $(code "$r"): $(body "$r")"
 totals=$(body "$r" | json '$t = $j["totals"]; echo $t["subtotal_agorot"], " ", $t["discount_agorot"], " ", $t["total_agorot"];')
 echo "subtotal discount total = $totals"
-[ "$totals" = "47240 5334 41906" ] || fail "unexpected totals (is the database freshly seeded? run make fresh)"
+[ "$totals" = "47240 5334 41906" ] || fail "unexpected totals (is the database freshly seeded? docker compose down -v, then up again)"
 
 step "Place the order"
 IDEMPOTENCY_KEY="smoke-$(date +%s)-$RANDOM"
@@ -56,11 +58,11 @@ echo "order $ORDER with $SUBS sub-orders"
 
 step "Wait for NotifyVendorJob to log each vendor in storage/logs/laravel.log"
 for _ in $(seq 1 30); do
-  n=$(docker compose exec -T app sh -c "grep -c 'vendor.notified.*$ORDER' storage/logs/laravel.log || true")
+  n=$(grep -c "vendor.notified.*$ORDER" "$LOG" || true)
   [ "$n" -ge "$SUBS" ] && break
   sleep 1
 done
-docker compose exec -T app grep "vendor.notified.*$ORDER" storage/logs/laravel.log | cut -c1-160
+grep "vendor.notified.*$ORDER" "$LOG" | cut -c1-160
 [ "$n" -ge "$SUBS" ] || fail "only $n of $SUBS vendor notifications logged after 30s (is the queue service running?)"
 
 step "Read the order back"

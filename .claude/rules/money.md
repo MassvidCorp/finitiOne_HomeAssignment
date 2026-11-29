@@ -54,7 +54,7 @@ sub_order.total = Σ its lines' totals
 order.total     = Σ sub_order totals
 ```
 
-`OrderService` checks the last two before commit and throws `TotalsMismatch` if they fail.
+`OrderBuilder` checks the last two before anything is saved and throws `TotalsMismatch` if they fail.
 That's cheap insurance against a future rule bug.
 
 ## Savings — vs the next-cheapest vendor (decision 28)

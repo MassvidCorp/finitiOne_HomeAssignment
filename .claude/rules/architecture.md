@@ -33,13 +33,13 @@ Exception             app/Exceptions/Domain/    typed domain errors, rendered on
 | Helper | other helpers | touch the DB, cache, config, or hold state. Static pure functions only |
 | Rule / Strategy | DTOs, helpers | query the DB or cache. Everything they need arrives as arguments (line, customer, compiled config) |
 | Job / Command | one service method | contain logic. `handle()` is one line |
-| Resource | the model/DTO it wraps, `whenLoaded()` | trigger a query. Lazy loading throws in dev/test |
+| Resource | the model/DTO it wraps, `whenLoaded()` | compute anything, call a helper, read `config()`, or trigger a query. Lazy loading throws in dev/test |
 | Model | Eloquent relations, casts | hold query logic, scopes with business meaning, static finders |
 
 ## Controllers — the whole pattern
 
 ```php
-final class OrderController extends Controller
+final class CheckoutController extends Controller
 {
     public function __construct(private readonly OrderService $orders) {}
 
@@ -64,14 +64,16 @@ HTTP status from a flag on the service's result is presentation, so it stays in 
 
 ## Services
 
-- One service per domain noun: `OfferService`, `CustomerService`, `DiscountConfigService`,
+- One service per job, named for it. Reads and writes split when both grow: `OrderService` writes
+  orders, `OrderReadService` reads them. Today: `CatalogService`, `OrderReadService`, `OfferService`, `CustomerService`, `DiscountConfigService`,
   `PricingService`, `OrderService`, `VendorNotificationService`.
 - Constructor injection only. Services are `final` and stateless — safe as singletons.
 - Public methods take DTOs or scalars and return DTOs or fully-loaded models.
 - Failure is a typed exception from `app/Exceptions/Domain/` (`ProductUnavailable`,
   `CustomerNotFound`, `PriceChanged`). Never return `null` or `false` for an error.
 - Every table and every cache key has exactly one owning service. The service that writes a
-  table owns every cache key derived from it and rebuilds those keys (`rules/performance.md`).
+  table rebuilds the keys derived from it, through their owner when that is another service
+  (`OrderService` → `OrderReadService::remember` / `forget`; `rules/performance.md`).
   The owners are listed in `.claude/context/dependency-map.md`.
 - The service graph is acyclic. A service may call only the services listed under it in the map.
 

@@ -11,7 +11,8 @@ code it describes.
 
 ## 1. Collect the facts from the code
 
-Run from the repo root. These are plain greps, so nothing beyond bash is needed.
+Start with `.claude/tools/ctx check`: it finds classes missing from the map, or no longer in the code.
+Then run these from the repo root. These are plain greps, so nothing beyond bash is needed.
 
 ```bash
 # constructor dependencies of every service, job, command, controller
@@ -24,7 +25,7 @@ grep -rn "OfferService" backend/app --include=*.php | grep -v "^backend/app/Serv
 grep -rln "DB::\|::query()\|->insert(\|->update(\|::where" backend/app | grep -v "/Services/"
 
 # cache keys: each key string must appear in exactly one service (its owner)
-grep -rnoh "'v1:[a-z]*" backend/app | sort | uniq -c
+grep -rnoh "'v[0-9]:[a-z-]*" backend/app | sort | uniq -c
 grep -rln "'v1:" backend/app
 
 # routes as mounted
